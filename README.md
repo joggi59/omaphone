@@ -7,7 +7,7 @@
 See, hear and control your iPhone from your desktop, and answer its messages there. Straight over your Wi-Fi,
 with nothing to install on the iPhone, no account to create, and no server in between.
 
-[**Try it**](#try-it-step-by-step) · [**Let your agent install it**](#or-let-your-coding-agent-do-it) · [What it does](#everything-it-does) · [Gestures and keys](#use) · [Questions](#questions)
+[**Try it**](#try-it-step-by-step) · [**Let your agent install it**](#or-let-your-coding-agent-do-it) · [What it does](#everything-it-does) · [Gestures and keys](#use) · [Questions](#questions) · [Contribute](#contribute)
 
 <img src="share/pictures/hero.webp" width="100%" alt="An iPhone playing music in its own window, in the middle of an Omarchy desktop">
 
@@ -98,6 +98,8 @@ Change Omarchy's theme and Omaphone changes with it, at once. Even its metal can
 | **Developer Mode** turned on, on the iPhone | A switch in its settings, and a restart. It has to stay on |
 | A computer with **Omarchy** | Both on the same Wi-Fi |
 | **A developer image for iOS** | Not included, and not free to use everywhere: [read this first](#the-developer-image) |
+| Internet access, for the iPhone's first opening | And again after each of its restarts |
+| About 1.5 GB of free space | To build it. Most of it can be given back afterwards |
 
 It is young: so far it was only used with one iPhone and one ARM computer. I would love to [hear how it goes](https://github.com/joggi59/omaphone/issues) for you, good or bad.
 
@@ -108,6 +110,8 @@ If you like where this is going, a star helps others find it.
 iOS only lets a computer see its screen once a developer image is loaded on the iPhone. That image is part of Xcode, and it doesn't belong to this project: it isn't included here, and this page doesn't tell how to get it.
 
 **Xcode's licence only allows it to be used on a Mac that runs macOS, for development and testing, and doesn't let it be shared.** Read that licence before anything else. Whether you may use such an image is for you to find out, and what you do with it is your own responsibility. Without one, Omaphone can't show your iPhone. Its notifications don't need it.
+
+If you have one that you may use here, this is what Omaphone expects: its files directly in `~/.local/share/omaphone/ddi`, with `BuildManifest.plist` among them. Nothing else has to be set.
 
 ## Try it, step by step
 
@@ -120,45 +124,54 @@ omarchy-pkg-add git base-devel rust ffmpeg pipewire pango libxkbcommon wayland m
 git clone https://github.com/joggi59/omaphone
 cd omaphone
 bin/build      # a few minutes
-bin/install
+bin/install    # in ~/.local, without your password
 ```
 
-**2. Read about [the developer image](#the-developer-image).** If you have one that you are allowed to use here, Omaphone looks for it in `~/.local/share/omaphone/ddi`. If not, stop here: the mirror won't open without it.
+It worked if `omaphone --version` answers. Keep the `omaphone` folder: the extras and the updates start from it.
 
-**3. Get the iPhone ready.** Turn on Settings › Privacy & Security › Developer Mode. The iPhone restarts. If that line isn't there, it shows up once the iPhone was plugged into a Mac with Xcode open.
+**2. Check the developer image.** Read [what it is and what its licence says](#the-developer-image). If you have one that you are allowed to use here, this has to find it:
 
-**4. Pair them.** On the computer:
+```bash
+ls ~/.local/share/omaphone/ddi/BuildManifest.plist
+```
+
+If not, stop here: the mirror won't open without it. [The notifications](#notifications) work all the same.
+
+**3. Get the iPhone ready.** Turn on Settings › Privacy & Security › Developer Mode. The iPhone restarts, then asks you to confirm. If that line isn't there, it shows up once the iPhone was plugged into a Mac with Xcode open.
+
+**4. Pair them.** Both on the same Wi-Fi. On the computer:
 
 ```bash
 sudo ufw allow 49717/tcp
 omaphone --pair
 ```
 
-On the iPhone, open Settings › Developer, choose "Omarchy", and type the code that the terminal shows. Once it says "Paired", close the door again:
+It says that it waits for the iPhone. On the iPhone, open Settings › Developer, choose "Omarchy" among the Macs to pair with, and type the code that the terminal shows. Once the terminal says "Paired", close the door again:
 
 ```bash
 sudo ufw delete allow 49717/tcp
 ```
 
-**5. Open it.** Run `omaphone`, or choose it in the app launcher. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
+**5. Open it.** Run `omaphone`, or choose it in the app launcher. The first opening takes longer than the next ones. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
 
-That's all. What comes next is up to you: [the shortcut and the widget](#install), [notifications](#notifications), [the clipboard without the mirror](#the-clipboard-without-the-mirror).
+That's all. The rest is up to you: [the shortcut](#the-shortcut-and-the-gestures), [the widget in the bar](#the-widget-in-the-bar), [the notifications](#notifications), [the clipboard](#the-clipboard-without-the-mirror), [the pictures](#a-picture-for-its-photos).
+
+### If something doesn't work
+
+Close Omaphone and run `omaphone` in a terminal: it writes there what went wrong.
 
 | If… | then… |
 | --- | --- |
-| no iPhone is found | check that both are on the same Wi-Fi, and that it isn't a guest network: those keep devices apart |
-| it says that no iPhone is paired | do step 4 again |
-| it says that the mirror could not start | close it and run `omaphone` in a terminal, which tells why. Most often [the developer image](#the-developer-image) is missing |
+| `omaphone` isn't found | open a new terminal, and look whether `~/.local/bin/omaphone` is there. If not, `bin/install` didn't finish |
+| "Omarchy" doesn't show on the iPhone | check that `omaphone --pair` still waits, that both are on the same Wi-Fi, and that port 49717 is open |
+| your iPhone can't be found | check the Wi-Fi again. A guest network keeps devices apart, and so may a VPN |
+| no iPhone is paired | do step 4 again |
+| you have another iPhone, or paired it badly | do step 4 again with `omaphone --pair --again` |
+| the mirror could not start | the terminal tells why. If it can't read `BuildManifest.plist`, or a file beside it, [the developer image](#the-developer-image) is missing or incomplete |
 | the iPhone was restarted | the next opening takes longer, and needs Internet access |
 | the picture isn't smooth | come closer to the Wi-Fi, or make the window smaller |
 
-To remove it, forget the passcode in its settings first, then:
-
-```bash
-systemctl --user disable --now omaphone-notify omaphone-clip
-rm -r ~/.local/bin/omaphone ~/.local/lib/omaphone ~/.local/share/omaphone ~/.config/omaphone
-rm ~/.local/share/applications/omaphone.desktop ~/.local/share/systemd/user/omaphone-*.service
-```
+Still stuck? [Tell me](https://github.com/joggi59/omaphone/issues) what the terminal says, with your iOS version and your kind of computer. Leave out names, addresses and codes: everybody can read it.
 
 ### Or let your coding agent do it
 
@@ -167,18 +180,133 @@ Copy this into the agent you use on Omarchy:
 ```text
 Install Omaphone on this Omarchy computer and set it up with me: https://github.com/joggi59/omaphone
 
-Read its README first, then follow "Try it, step by step" in order, one step at a time.
+Read its whole README first, then follow "Try it, step by step" in order, one step at a time. Use its commands as they are written, and check each step the way it says before you go on to the next.
 
-- Before you start, ask me which iOS version my iPhone has (it takes 27 or later), show me what the README says about the developer image, and ask me whether I have one that I am allowed to use here. If one of them is missing, stop there and tell me.
+Before you start
+- Ask me which iOS version my iPhone has (it takes 27 or later), and check that about 1.5 GB is free here.
+- Show me what the README says about the developer image, and ask me whether I have one that I am allowed to use here. If I don't, stop and tell me: only the notifications would work.
+- The developer image is my own business: don't look for it, download it, copy it or extract it for me. You may only check that the file named in step 2 is there.
+
+While you work
 - Do yourself what is done on this computer. Before anything that needs my password, tell me what it changes and wait for my yes.
 - What is done on the iPhone is mine to do: tell me exactly what to tap, then wait until I say it is done.
-- The developer image is my own business: don't look for it, download it, copy it or extract it for me.
-- "omaphone --pair" waits for the iPhone and prints a code: pass it on to me at once. Open TCP port 49717 for that only, and close it again afterwards, also when pairing failed.
+- "omaphone --pair" keeps waiting for the iPhone and prints a code: run it so that you can read what it prints, and pass the code on to me at once. Open TCP port 49717 for that only, and close it again afterwards, also when pairing failed.
 - Never ask me for the iPhone's passcode. I type it myself, in Omaphone's own window.
-- Then ask me which extras I want: the shortcut, the widget in the bar, the notifications, the clipboard. Before you change a file in ~/.config, show me the change, and keep what is in there.
-- If something fails, show me the exact message and what the README says about it. Don't switch any protection off to get around it.
-- At the end, open Omaphone, ask me whether I see my iPhone, and list what you installed and how to remove it.
+- If something fails, run "omaphone" in a terminal, show me the exact message and what "If something doesn't work" says about it. Don't switch any protection off to get around it.
+
+Once I see my iPhone in the window
+- Ask me which extras I want: the shortcut and gestures, the widget in the bar, the notifications, the clipboard, the pictures. Follow the section of each one.
+- Before you change a file in ~/.config, show me the change, and keep what is in there.
+- At the end, list what you installed and changed, where the omaphone folder is, how to update it and how to remove it.
 ```
+
+## Extras
+
+None of them is needed for the mirror, and each can be left out. The commands start from the `omaphone` folder.
+
+### The shortcut and the gestures
+
+Super + Shift + P opens the iPhone, three fingers act on it, and its window gets no border and no blur.
+
+```bash
+cp share/hyprland/omaphone.lua ~/.config/hypr/
+grep -q 'hypr.omaphone' ~/.config/hypr/hyprland.lua || echo 'require("hypr.omaphone")' >> ~/.config/hypr/hyprland.lua
+```
+
+Another shortcut? Change it in `~/.config/hypr/omaphone.lua`.
+
+### The widget in the bar
+
+```bash
+mkdir -p ~/.config/omarchy/plugins
+cp -rT plugin ~/.config/omarchy/plugins/omaphone.bar
+omarchy bar put omaphone.bar --section right
+```
+
+### Over Bluetooth
+
+The notifications and the clipboard need the iPhone paired over Bluetooth too, once for both. The mirror doesn't.
+
+First, tell this computer that it isn't a Bluetooth speaker. Otherwise the iPhone sends its sound there. Your own speakers and headphones work as before.
+
+```bash
+mkdir -p ~/.config/wireplumber/wireplumber.conf.d
+cp share/wireplumber/telephone-pas-enceinte.conf ~/.config/wireplumber/wireplumber.conf.d/
+systemctl --user restart wireplumber
+```
+
+Then open Settings › Bluetooth on the iPhone and leave it there. On the computer, open Omarchy's Bluetooth panel (Super + Ctrl + B), choose the iPhone, and accept the code on both.
+
+### Notifications
+
+1. [Pair the iPhone over Bluetooth](#over-bluetooth).
+2. Switch them on from the widget, or with:
+
+   ```bash
+   systemctl --user enable --now omaphone-notify
+   ```
+
+3. On the iPhone, allow this computer to get its notifications, when it asks or in Settings › Bluetooth › ⓘ beside the computer's name. To answer messages, allow the message notifications there as well.
+
+The service opens the channel they come through by itself, again after each time it was cut, and says so in the bell while it waits for the iPhone. What came in between is shown once it is back: ten at most, of the last hour.
+
+The same service sends each sound to one place only: what you start from the mirror plays on the computer while the iPhone keeps quiet, and everything else stays on the iPhone. The iPhone gets its own volume back afterwards. Without the service, both play.
+
+`~/.config/omaphone/notifications.json` can leave apps out (`exclude`, a list of app identifiers).
+
+### The clipboard without the mirror
+
+First, turn on Handoff on the iPhone, in Settings › General › AirPlay & Continuity, and [pair it over Bluetooth](#over-bluetooth). Then:
+
+```bash
+sudo setcap cap_net_admin+ep ~/.local/lib/omaphone/omaphone-clip   # again after each new version of it
+systemctl --user enable --now omaphone-clip
+```
+
+What is copied on one side can be pasted on the other a second or two later: texts, links and pictures (PNG, JPEG), up to 8 MB. Nothing stays connected: the iPhone says over Bluetooth, to whoever is near, that something was copied (never what), and only then is it called over Wi-Fi, for less than a second. What is copied here goes when the iPhone is open, or as soon as it is, within ten minutes. What a password manager marks as secret never goes. While the mirror is open, the mirror does it. The "clipboard" switch in the mirror's settings counts for both.
+
+The right it is given lets it ask the Bluetooth chip to listen to this one iPhone and to nobody else. It gives that right up as soon as it has started, and the chip gets its own settings back at the end.
+
+### A picture for its photos
+
+One click, as with AirDrop: a right click on a picture in Omarchy's files, then *Send to iPhone*. Or `omaphone --photo <file>…` from a script. The mirror may be closed, and an iPhone that is locked is waited for, for a minute.
+
+iOS lets no computer put a picture among its photos, but a shortcut may. Make it once, on the iPhone: in Shortcuts, **+**, the actions *Get Clipboard* and *Save to Photo Album*, and the name **Photo**. The first time, it asks whether it may do that: *Always Allow*. With a third action, *Open App* and Photos, the picture shows right away. What is sent takes the place of what the iPhone had copied.
+
+## Update it
+
+From the `omaphone` folder:
+
+```bash
+git pull
+bin/build && bin/install
+systemctl --user daemon-reload
+systemctl --user try-restart omaphone-notify omaphone-clip
+```
+
+Close and open the mirror to get the new one. If `bin/install` says that the clipboard needs its right again, run the command it shows, then the last line once more. The shortcut's file and the widget are copies: copy them again as above, unless you changed them.
+
+To get the space back between two updates, delete the `target` folder. The next build then takes as long as the first.
+
+## Remove it
+
+Forget the passcode in Omaphone's settings first, and close it. Then:
+
+```bash
+systemctl --user disable --now omaphone-notify omaphone-clip
+omarchy plugin remove omaphone.bar --yes                            # if you put the widget
+sed -i '/hypr\.omaphone/d' ~/.config/hypr/hyprland.lua             # if you put the shortcut
+rm -f ~/.config/hypr/omaphone.lua
+rm -f ~/.config/wireplumber/wireplumber.conf.d/telephone-pas-enceinte.conf
+systemctl --user restart wireplumber                                # if you had put that file
+rm -f ~/.local/bin/omaphone ~/.local/share/applications/omaphone.desktop
+rm -f ~/.local/share/systemd/user/omaphone-{notify,clip}.service
+rm -f ~/.local/share/icons/hicolor/*/apps/omaphone.* ~/.config/omarchy/icons/*/omaphone.svg.tpl
+rm -rf ~/.local/lib/omaphone ~/.local/share/licenses/omaphone ~/.local/share/folio/plugins/omaphone
+rm -rf ~/.config/omaphone ~/.local/share/omaphone                   # the pairing, and what is in ddi
+```
+
+On the iPhone, forget this computer in Settings › Bluetooth, and turn Developer Mode off if nothing else needs it. The packages of step 1 stay: other programs may use them.
 
 ## Questions
 
@@ -193,39 +321,6 @@ Read its README first, then follow "Try it, step by step" in order, one step at 
 **Does it work on another Linux than Omarchy?** Nobody has tried. It was made for Omarchy, which is Arch Linux with Hyprland: the bar, the bell, the theme and the window's rules come from there. The mirror itself needs Wayland and PipeWire.
 
 **And with an iPad?** Nobody has tried that either.
-
-## Install
-
-The same in short, with what goes on the desktop beside it.
-
-```bash
-omarchy-pkg-add base-devel rust ffmpeg pipewire pango libxkbcommon wayland mesa avahi libsecret
-bin/build && bin/test quick
-bin/install          # in ~/.local
-
-# The window's rules, its shortcut (Super+Shift+P) and three-finger gestures
-cp share/hyprland/omaphone.lua ~/.config/hypr/   # then add require("hypr.omaphone") to hyprland.lua
-
-# The widget in the bar
-cp -r plugin ~/.config/omarchy/plugins/omaphone.bar
-omarchy bar put omaphone.bar --section right
-```
-
-### Pair the iPhone
-
-1. Turn on Developer Mode on the iPhone: Settings › Privacy & Security.
-2. Read about [the developer image](#the-developer-image), which isn't included here.
-3. Let TCP port 49717 in through the firewall for a moment, run `omaphone --pair`, and pair from Settings › Developer on the iPhone with the code shown. Then close the port.
-
-The iPhone forgets the developer image each time it restarts. Omaphone puts it back, which needs Internet access.
-
-### Notifications
-
-Pair the iPhone over Bluetooth, allow it to share its notifications, then switch them on from the widget, or with `systemctl --user enable --now omaphone-notify`. The service opens the channel they come through by itself, again after each time it was cut, and says so in the bell while it waits for the iPhone. What came in between is shown once it is back: ten at most, of the last hour. To answer messages, also allow message notifications for this computer in Settings › Bluetooth › ⓘ on the iPhone. Copy `share/wireplumber/telephone-pas-enceinte.conf` into `~/.config/wireplumber/wireplumber.conf.d/` and run `systemctl --user restart wireplumber`: otherwise the iPhone takes this computer for a Bluetooth speaker and sends its sound there. Speakers and headphones of this computer work as before.
-
-The same service sends each sound to one place only: what you start from the mirror plays on the computer while the iPhone keeps quiet, and everything else stays on the iPhone. The iPhone gets its own volume back afterwards. Without the service, both play.
-
-`~/.config/omaphone/notifications.json` can leave apps out (`exclude`, a list of app identifiers).
 
 ## Everything it does
 
@@ -265,23 +360,6 @@ How far the iPhone goes along with the fingers is up to you: Speed, in the setti
 
 `omaphone --toggle`, `--close` and `--open <app identifier>` do the same from a script.
 
-### A picture for its photos
-
-One click, as with AirDrop: a right click on a picture in Omarchy's files, then *Send to iPhone*. Or `omaphone --photo <file>…` from a script. The mirror may be closed, and an iPhone that is locked is waited for, for a minute.
-
-iOS lets no computer put a picture among its photos, but a shortcut may. Make it once, on the iPhone: in Shortcuts, **+**, the actions *Get Clipboard* and *Save to Photo Album*, and the name **Photo**. The first time, it asks whether it may do that: *Always Allow*. With a third action, *Open App* and Photos, the picture shows right away. What is sent takes the place of what the iPhone had copied.
-
-### The clipboard without the mirror
-
-```bash
-sudo setcap cap_net_admin+ep ~/.local/lib/omaphone/omaphone-clip   # again after each new version of it
-systemctl --user enable --now omaphone-clip
-```
-
-What is copied on one side can be pasted on the other a second or two later: texts, links and pictures (PNG, JPEG), up to 8 MB. Handoff has to be on, on the iPhone, and the iPhone paired over Bluetooth with this computer. Nothing stays connected: the iPhone says over Bluetooth, to whoever is near, that something was copied (never what), and only then is it called over Wi-Fi, for less than a second. What is copied here goes when the iPhone is open, or as soon as it is, within ten minutes. What a password manager marks as secret never goes. While the mirror is open, the mirror does it. The "clipboard" switch in the mirror's settings counts for both.
-
-The right it is given lets it ask the Bluetooth chip to listen to this one iPhone and to nobody else. It gives that right up as soon as it has started, and the chip gets its own settings back at the end.
-
 ## Limits
 
 - Both have to be on the same network. When the connection is lost, it is looked for again for three minutes.
@@ -294,6 +372,10 @@ The right it is given lets it ask the Bluetooth chip to listen to this one iPhon
 - A call that goes on behind another app of the iPhone can't be seen from here, and locking the iPhone would hang up. Settings › Accessibility › Touch › Prevent Lock to End Call, on the iPhone, rules that out.
 - The iPhone tells no computer about its focus modes. Omaphone opens its control centre and looks there for the Focus button by its name, without pressing anything on the way. Without that button, the control centre is all you get.
 - Whoever uses your open session can open your iPhone, and the apps that take its passcode in Face ID's place, once that passcode is saved. It can be forgotten from the settings.
+
+## Contribute
+
+A bug, a translation, an iPhone that doesn't look right, a page that lost you: [tell it](https://github.com/joggi59/omaphone/issues), or change it and open a pull request. The tests use a pretend iPhone, so you can work on most of Omaphone without a real one. [How to contribute](CONTRIBUTING.md) has the rest.
 
 ## How it is made
 
