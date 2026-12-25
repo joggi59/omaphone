@@ -9,9 +9,13 @@ with nothing to install on the iPhone, no account to create, and no server in be
 
 [**Try it**](#try-it-step-by-step) · [**Let your agent install it**](#or-let-your-coding-agent-do-it) · [What it does](#everything-it-does) · [Gestures and keys](#use) · [Questions](#questions)
 
-<img src="share/pictures/demo.webp" width="100%" alt="The iPhone opens in a window on an Omarchy desktop, a page is scrolled, a message arrives as a notification and is answered from the keyboard">
+<img src="share/pictures/hero.webp" width="100%" alt="An iPhone playing music in its own window, in the middle of an Omarchy desktop">
 
-<sub>The window, the notification and the answer are the real program. The apps, the people and the messages on the screen are made up.</sub>
+### See it move
+
+<img src="share/pictures/demo.webp" width="100%" alt="The iPhone opens in a window on an Omarchy desktop and a list is scrolled. A message arrives as a notification and is answered from the keyboard, a call rings, an address is copied on the iPhone and pasted in a text, a picture is sent with a right click, and a film turns the window on its side">
+
+<sub>The window, the notifications, the answer, the pasted text and the sent picture are the real program at work. The screens of the iPhone, the people and the messages are made up, except in the first picture. The wallpaper, the theme and the look of the notifications are one person's desktop: yours stays as it is.</sub>
 
 </div>
 
@@ -24,12 +28,36 @@ It charges in the next room. You are at your desk. A message comes in, a code is
 <td width="50%" valign="top">
 <img src="share/pictures/reply.webp" alt="A message shown as an Omarchy notification, and the small window it is answered in"><br>
 <b>Answer without reaching for it</b><br>
-Messages and calls show up as Omarchy's own notifications, with their app's logo. Hit Reply, type, Enter. It works with the window closed too.
+Messages show up as Omarchy's own notifications, with their app's logo. Hit Reply, type, Enter. It works with the window closed too.
+</td>
+<td width="50%" valign="top">
+<img src="share/pictures/call.webp" alt="An incoming call shown as an Omarchy notification, with Answer and Decline"><br>
+<b>See who is calling</b><br>
+Calls ring on your desktop, with Answer and Decline. You talk on the iPhone, and missed ones wait in the bell.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="share/pictures/clipboard.webp" alt="An address copied in the iPhone's notes and pasted in a text editor on the desktop"><br>
+<b>Copy here, paste there</b><br>
+One clipboard for both, text, links and pictures, even when the window is closed. What your password manager marks as secret never leaves by itself.
+</td>
+<td width="50%" valign="top">
+<img src="share/pictures/photo.webp" alt="The right-click menu of a picture in Omarchy's files, with Send to iPhone"><br>
+<b>Send it a picture</b><br>
+A right click in Omarchy's files, and it is in the iPhone's photos, thanks to <a href="#a-picture-for-its-photos">a small shortcut</a> you make once.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="share/pictures/film.webp" alt="A film that fills the iPhone turned on its side, on the desktop"><br>
+<b>Turn it for films and games</b><br>
+The window turns when the iPhone's picture does. The sound of what you start from here plays on your computer.
 </td>
 <td width="50%" valign="top">
 <img src="share/pictures/controls.webp" alt="The row of controls that comes out above the iPhone"><br>
-<b>All screen, no window</b><br>
-No title bar, no borders, no black bars. The controls slide out above the picture when you need them, and never cover it.
+<b>No title bar, no borders</b><br>
+Just the iPhone. The controls slide out above it when you need them, and never cover the picture.
 </td>
 </tr>
 <tr>
@@ -39,8 +67,6 @@ No title bar, no borders, no black bars. The controls slide out above the pictur
 Battery, sound, light, size, notifications: a small panel under its own icon.
 </td>
 <td width="50%" valign="top">
-<b>Copy here, paste there</b><br>
-One clipboard for both, text, links and pictures, even when the window is closed. What your password manager marks as secret never leaves by itself.<br><br>
 <b>Fingers, not clicks</b><br>
 Two fingers scroll, three go home, back and forward, a pinch zooms. It follows your hand at the pace you set.<br><br>
 <b>Hardly there</b><br>
@@ -52,25 +78,17 @@ Rust, Wayland and the graphics chip, with no toolkit and no browser inside. A st
 ### And there is more
 
 - **Its sound comes along.** What you start from the window plays on your computer, while the iPhone keeps quiet.
-- **Copy and paste both ways**: texts, links and pictures, with the keys you always use.
-- **Calls ring in Omarchy**, with Answer and Decline. You talk on the iPhone, and missed ones wait in the bell.
-- **Pictures go over with a right click**, straight into the iPhone's photos, thanks to [a small shortcut](#a-picture-for-its-photos) you make once.
 - **It unlocks by itself**, once its passcode is in your encrypted keyring.
 - **Its own screen stays dim** while you use it from here, and gets its light back afterwards.
-- **It turns** with films and games.
 - **Focus modes and the notification center** are one click away.
 - **Search, home, back, size**: everything has a key or a gesture.
 - In English and in French, after your desktop.
 
 ### It wears your theme
 
-Change Omarchy's theme and Omaphone changes with it, at once.
+Change Omarchy's theme and Omaphone changes with it, at once. Even its metal can take the theme's colour.
 
-<img src="share/pictures/themes.webp" width="100%" alt="Omaphone's settings in three of Omarchy's themes: Rosé Pine, Everforest and Gruvbox">
-
-### And on your desktop, it looks like this
-
-<img src="share/pictures/desktop.webp" width="100%" alt="An Omarchy desktop with only Omaphone open, under its icon at the top right">
+<img src="share/pictures/themes.webp" width="100%" alt="Omaphone's settings in four of Omarchy's themes: Tokyo Night, Everforest, Catppuccin Latte and Ristretto">
 
 ## Is it for you?
 
@@ -289,6 +307,6 @@ Nothing runs while nobody can see the window. `notify/` is the notification serv
 
 `bin/test` runs every test, none of which needs an iPhone: a pretend one plays its part. Those of the window run in an invisible Hyprland and need `labwc`, that of the clipboard runs in a container and needs `podman` and `sway`; `bin/test quick` leaves them out. `app/tests/cost.sh` tells what the mirror costs.
 
-MIT licensed.
+MIT licensed. The pictures aren't: the wallpaper, and the music app and artists in the first one, belong to their owners. The photographs on the made-up screens are in the public domain (CC0), from Wikimedia Commons.
 
 An independent project: iPhone, iOS and Xcode are trademarks of their owner, who has no part in it. What you may do with them is set by their own licences: read them before you use this.
