@@ -1,0 +1,8 @@
+{
+  "folio": 1,
+  "requires": ["omaphone"],
+  "actions": [
+    { "id": "photo", "label": "Send to iPhone", "types": ["image/png", "image/jpeg", "image/heic", "image/heif", "image/gif"],
+      "files": true, "command": ["omaphone", "--photo"], "detach": true }
+  ]
+}

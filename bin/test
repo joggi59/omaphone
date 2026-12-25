@@ -1,0 +1,18 @@
+#!/bin/bash
+# Every test, none of which needs an iPhone. `bin/test quick` leaves out those that need an invisible desktop (labwc; sway and podman).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked --profile quick -p omaphone-notify || exit 1
+cargo test --locked --profile quick || exit 1
+clip=(--locked --manifest-path clip/Cargo.toml --target-dir target/clip/tests); cargo test "${clip[@]}" || exit 1
+out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+run(){ local name=$1; shift; { "$@" > "$out/$name" 2>&1 || touch "$out/$name.failed"; } & }
+run service dbus-run-session -- python3 notify/tests/fake_iphone.py target/quick/omaphone-notify
+run channel dbus-run-session -- python3 notify/tests/fake_iphone.py target/quick/omaphone-notify own
+run panel dbus-run-session -- python3 notify/tests/fake_mirror.py target/quick/omaphone-notify
+run bar node plugin/tests/model.test.js
+wait
+# One after the other: together they ask more of the graphics chip than it may have left.
+[[ ${1:-} == quick ]] || { run clip clip/tests/both.sh; run window app/tests/window.sh; wait; run whole app/tests/whole.sh; }
+wait; for t in service channel panel bar clip window whole; do [[ -e $out/$t ]] && { echo "== $t"; cat "$out/$t"; }; done
+! ls "$out"/*.failed >/dev/null 2>&1

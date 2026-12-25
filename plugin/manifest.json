@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "omaphone.bar",
+  "name": "Omaphone",
+  "version": "0.1.0",
+  "author": "omaphone",
+  "license": "MIT",
+  "description": "Opens the iPhone's mirror from the bar, with its battery, sound, light and notifications. Its helper runs only while the panel is open.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Omaphone",
+    "description": "The iPhone's mirror, battery, sound, light and notifications",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

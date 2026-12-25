@@ -1,0 +1,90 @@
+//! For the tests: a program in the iPhone's place, named by OMAPHONE_ENGINE.
+//! It says what happens on its output, in packets (a type byte, a big-endian
+//! length, then the content), and reads one order per line. Before a picture comes
+//! when it was taken, by a clock that counts 24 in a millisecond.
+use std::process::Stdio;
+
+use tokio::{io::{AsyncReadExt, AsyncWriteExt, BufReader}, sync::mpsc::{UnboundedReceiver, UnboundedSender}};
+
+use crate::{coded::Pictures, phone::{Button, Copied, Held, News, Order, Side, Status, Why}, photo::{Photo, Sent}};
+
+pub fn wanted() -> bool { static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *W.get_or_init(|| std::env::var_os("OMAPHONE_ENGINE").is_some()) }
+
+fn line(o: &Order) -> Option<String> {
+    let side = |s: &Side| match s { Side::Top => "top", Side::Bottom => "bottom", Side::Left => "left", Side::Right => "right" };
+    Some(match o {
+        Order::Touch(x, y) => format!("c {x:.5} {y:.5}"), Order::Lift(x, y) => format!("r {x:.5} {y:.5}"),
+        Order::Relay(p) => format!("l {:.5} {:.5} {:.5} {:.5}", p[0], p[1], p[2], p[3]),
+        Order::Edge(s, x, y) => format!("e {} {x:.5} {y:.5}", side(s)), Order::EdgeLift(s, x, y) => format!("f {} {x:.5} {y:.5}", side(s)),
+        Order::Two(p) => format!("m {:.5} {:.5} {:.5} {:.5}", p[0], p[1], p[2], p[3]), Order::TwoLift(p) => format!("n {:.5} {:.5} {:.5} {:.5}", p[0], p[1], p[2], p[3]),
+        Order::Key(k, d) => format!("k {k} {}", *d as u8),
+        Order::Press(b) => format!("b {}", match b { Button::Home => "home", Button::Lock => "lock", Button::VolumeUp => "volup", Button::VolumeDown => "voldown" }),
+        Order::Turn(left) => format!("turn {}", if *left { "left" } else { "right" }),
+        Order::Open(a) => format!("open {a}"), Order::Chord(with, k) => format!("chord {with} {k}"),
+        Order::Pull => "pull".into(), Order::Follow(f) => format!("clip {}", *f as u8), Order::Light(l) => format!("light {l}"),
+        Order::Wake => "w".into(), Order::Passcode(s) => format!("p {}", String::from_utf8_lossy(s.digits())), Order::Answer(s) => format!("fill {}", String::from_utf8_lossy(s.digits())), Order::Quit => "quit".into(),
+        Order::Watched(w) => format!("watched {}", *w as u8),
+        _ => return None,
+    })
+}
+
+/// What it holds then. `None` when nothing is pasted, since that couldn't be read.
+async fn holds(held: Held) -> Option<Option<String>> {
+    let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    Some(held.await.ok()?.map(|c| match c { Copied::Text(t) => format!("t {}", hex(t.as_bytes())), Copied::Png(p) => format!("i {}", hex(&p)) }))
+}
+
+fn sizes(all: &[Photo]) -> Vec<String> { all.iter().map(|p| format!("{}:{}", p.kind, p.bytes.len())).collect() }
+/// Without a mirror: it answers with a word.
+pub async fn photos(all: &[Photo]) -> Sent {
+    let said = tokio::process::Command::new(std::env::var_os("OMAPHONE_ENGINE").unwrap()).arg("photos").args(sizes(all)).output().await;
+    said.map_or(Sent::Lost, |o| Sent::of(String::from_utf8_lossy(&o.stdout).trim()))
+}
+
+pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>, mut pictures: Pictures) -> Result<(), Why> {
+    let mut engine = tokio::process::Command::new(std::env::var_os("OMAPHONE_ENGINE").unwrap()).arg("mirror").stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().map_err(|_| Why::Engine)?;
+    let (mut to, mut from) = (engine.stdin.take().unwrap(), BufReader::with_capacity(1 << 16, engine.stdout.take().unwrap()));
+    let locked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (shut, say) = (locked.clone(), news.clone());
+    let write = tokio::task::spawn_local(async move {
+        while let Some(o) = orders.recv().await {
+            let quit = matches!(o, Order::Quit);
+            let l = match o {
+                Order::Photos(all, said) => { let _ = said.send(if shut.get() { Sent::Locked } else { Sent::There }); (!shut.get()).then(|| format!("photos {}", sizes(&all).join(" "))) }
+                Order::Paste(held) => match holds(held).await { Some(Some(c)) => Some(format!("paste {c} 25")), Some(None) => Some("chord 227 25".into()), None => { let _ = say.send(News::Missing(false)); None } },
+                // Only a text goes there that nobody pastes yet.
+                Order::Copied(held) => Some(match holds(held).await.flatten() { Some(c) => format!("copied {}", &c[2..]), None => "copied".into() }),
+                o => line(&o),
+            };
+            if let Some(l) = l && to.write_all(format!("{l}\n").as_bytes()).await.is_err() { break }
+            if quit { break }
+        }
+    });
+    let mut end = Err(Why::Closed);
+    let mut head = [0u8; 5];
+    while from.read_exact(&mut head).await.is_ok() {
+        let mut body = vec![0; u32::from_be_bytes([head[1], head[2], head[3], head[4]]).min(32 << 20) as usize];
+        if from.read_exact(&mut body).await.is_err() { break }
+        match head[0] {
+            b'V' if body.len() > 4 => { let (data, stamp) = (body.split_off(4), u32::from_be_bytes([body[0], body[1], body[2], body[3]])); crate::mark!("PIC {stamp} {}", data.len()); pictures.send(data, stamp); }
+            b'A' => { let _ = news.send(News::Sound(body)); }
+            b'C' if body.len() > 1 => { let _ = news.send(News::Copied(if body[0] == b't' { Copied::Text(String::from_utf8_lossy(&body[1..]).into()) } else { Copied::Png(body[1..].to_vec()) })); }
+            b'E' => {
+                let text = String::from_utf8_lossy(&body).into_owned();
+                let w: Vec<&str> = text.split_whitespace().collect();
+                let n = |i: usize| w.get(i).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                if let Some(&l) = w.first() && ["locked", "unlocked"].contains(&l) { locked.set(l == "locked") }
+                let _ = news.send(match (w.first().copied().unwrap_or(""), w.get(1).copied().unwrap_or("")) {
+                    ("state", s) => News::Status(match s { "searching" => Status::Searching, "preparing" => Status::Preparing, "connecting" => Status::Connecting, "waking" => Status::Waking, "ready" => Status::Ready, _ => continue }),
+                    ("error", e) => { end = Err(match e { "notfound" => Why::NotFound, "unpaired" => Why::Unpaired, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost, _ => Why::Other }); break }
+                    ("screen", _) => News::Screen(n(1), n(2)), ("sized", _) => News::Sized(n(1), n(2)), ("color", _) => News::Colour(n(1) as u32),
+                    ("turn", _) => News::Turned(match n(1) { 2 => 2, 3 => 3, 4 => 1, _ => 0 }),
+                    ("locked", _) => News::Locked(true), ("unlocked", _) => News::Locked(false), ("awake", _) => News::Awake, ("typed", w) => News::Typed(w == "heard"), ("missing", w) => News::Missing(w == "enter"), ("asks", w) => News::Prompt(w != "nothing"), _ => continue,
+                });
+            }
+            _ => {}
+        }
+    }
+    write.abort();
+    end
+}

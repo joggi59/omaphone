@@ -1,0 +1,31 @@
+#!/bin/bash
+# Installs what bin/build made, for this user or under another prefix. usage: bin/install [prefix, ~/.local by default]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+to=${1:-$HOME/.local}
+put(){ install -Dm"$1" "$2" "$to/$3"; echo "$to/$3"; }
+put 755 target/release/omaphone bin/omaphone
+put 755 target/service/omaphone-notify lib/omaphone/omaphone-notify
+# This one has a right of its own, which a new file loses.
+clip=$to/lib/omaphone/omaphone-clip
+cmp -s target/clip/service/omaphone-clip "$clip" || put 755 target/clip/service/omaphone-clip lib/omaphone/omaphone-clip
+[[ -n $(getcap "$clip") ]] || echo "to share the clipboard without the mirror: sudo setcap cap_net_admin+ep $clip"
+put 644 share/omaphone.desktop share/applications/omaphone.desktop
+# Omarchy's file manager looks there for what it can do with a picture.
+put 644 share/folio/manifest.json share/folio/plugins/omaphone/manifest.json
+put 644 share/folio/i18n/fr.json share/folio/plugins/omaphone/i18n/fr.json
+# On Omarchy, the icon is drawn in the theme's colours, whatever the set. An
+# icon of the user's own would hide it, so what is put there is a picture.
+sets=$HOME/.config/omarchy/icons
+if [[ $to == "$HOME/.local" ]] && command -v omarchy-theme-set-icons >/dev/null; then
+  put 644 share/omaphone.png share/icons/hicolor/256x256/apps/omaphone.png
+  own=$to/share/icons/hicolor/scalable/apps/omaphone.svg; [[ -L $own ]] || rm -f "$own"
+  mkdir -p "$sets"/{arcade,papercraft,"$(omarchy-icons-current --id)"}
+  for set in "$sets"/*/; do install -m644 share/omarchy/omaphone.svg.tpl "$set"; done
+  omarchy-theme-set-icons
+else
+  put 644 share/omaphone.svg share/icons/hicolor/scalable/apps/omaphone.svg
+fi
+put 644 LICENSE share/licenses/omaphone/LICENSE
+unit=$(mktemp); trap 'rm -f "$unit"' EXIT
+for s in notify clip; do sed "s|@PREFIX@|$to|" "share/omaphone-$s.service.in" > "$unit"; put 644 "$unit" "share/systemd/user/omaphone-$s.service"; done

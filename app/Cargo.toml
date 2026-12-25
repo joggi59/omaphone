@@ -1,0 +1,37 @@
+[package]
+name = "omaphone"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+idevice = { path = "../idevice", default-features = false, features = ["ring", "remote_pairing", "core_device", "display_stream", "cryptexd", "diagnostics_relay", "springboardservices", "tunnel_tcp_stack", "rsd", "tss", "tcp", "dvt"] }
+tokio = { version = "1.43", features = ["rt", "net", "time", "sync", "macros", "process", "io-util", "signal"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+socket2 = { version = "0.6", features = ["all"] }
+plist = "1.7"
+serde_json = "1"
+uuid = { version = "1.16", features = ["v4"] }
+libc = "0.2.192"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+ns-keyed-archive = "0.1.5"
+
+[features]
+# Questions to the iPhone that only a trial asks.
+trial = []
+
+[build-dependencies]
+cc = "1.15.0"
+
+[dev-dependencies]
+tokio = { version = "1.43", features = ["test-util"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+
+# It needs an invisible desktop: see tests/whole.sh.
+[[test]]
+name = "whole"
+path = "tests/whole.rs"

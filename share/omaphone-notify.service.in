@@ -1,0 +1,14 @@
+[Unit]
+Description=The iPhone's notifications on the desktop
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=@PREFIX@/lib/omaphone/omaphone-notify
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+MemoryMax=64M
+
+[Install]
+WantedBy=graphical-session.target

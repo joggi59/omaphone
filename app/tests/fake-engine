@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Stands in for the iPhone: plays a scene, and notes the orders it gets.
+
+FAKE_SCENE lists what happens, separated by commas: an event sent as is,
+"picture" (the first picture of FAKE_PICTURE; "picture x": of FAKE_PICTURE_x), "play 9" (the film FAKE_STREAM,
+raw HEVC, 60 pictures a second as the iPhone sends them, nine times over;
+FAKE_ROUGH is how unevenly they come, in ms),
+"sound 9" (the packets of FAKE_SOUND, nine times over, as unevenly as a network
+does: FAKE_LATE is how long everything is held once a second, in ms),
+"copied …" (a text copied on the iPhone), "pause 1.5" or "exit".
+FAKE_ORDERS is the file the orders are written to. After "unlocks" the passcode
+unlocks the iPhone, after "locks" its button locks it, as with the real one, and
+after "wakes 0.6" it takes that long to wake up. After "deaf 2" it doesn't hear
+the passcode twice."""
+import os, struct, sys, threading, time
+
+one = threading.Lock()
+def packet(kind, body):
+    with one:
+        sys.stdout.buffer.write(kind + struct.pack(">I", len(body)) + body)
+        sys.stdout.buffer.flush()
+
+def film():
+    """Cut into pictures, each with the headers that come before it."""
+    data = open(os.environ["FAKE_STREAM"], "rb").read()
+    starts, i = [], data.find(b"\0\0\1")
+    while i >= 0: starts.append(i); i = data.find(b"\0\0\1", i + 3)
+    pictures, now, seen = [], b"", False
+    for a, b in zip(starts, starts[1:] + [len(data)]):
+        nal = data[a:b]; kind = nal[3] >> 1 & 63; first = kind < 32 and nal[5] & 0x80
+        if seen and (first or kind in (32, 33, 34, 35, 39)): pictures.append(now); now, seen = b"", False
+        now += b"\0" + nal; seen = seen or kind < 32
+    return pictures + [now]
+
+began = time.monotonic()
+def picture(at, data): packet(b"V", struct.pack(">I", int((at - began) * 24000) & 0xffffffff) + data)
+
+watched = threading.Event(); watched.set()
+def play(times):
+    pictures = film(); start = time.monotonic(); rough = float(os.environ.get("FAKE_ROUGH", 0)) / 1000; n = 0
+    while n < len(pictures) * times:
+        # While nobody looks none gets as far as the decoder, and then a whole one comes first.
+        if not watched.is_set(): watched.wait(); n += -n % len(pictures); start = time.monotonic() - n / 60
+        # Some are held for a while, as a network does; never the first of all.
+        held = rough * (n * 7919 % 1000 / 1000 if n % 23 else 1.6) if n else 0
+        time.sleep(max(0, start + n / 60 + held - time.monotonic())); picture(start + n / 60, pictures[n % len(pictures)]); n += 1
+
+def sound(times):
+    data = open(os.environ["FAKE_SOUND"], "rb").read(); packets, at = [], 0
+    while at < len(data): n = int.from_bytes(data[at:at + 2], "big"); packets.append(data[at + 2:at + 2 + n]); at += 2 + n
+    late = float(os.environ.get("FAKE_LATE", 0)) / 1000; start = time.monotonic()
+    for n, p in enumerate(packets * times):
+        # Held once a second, then all at once; a few milliseconds apart the rest of the time.
+        held = max(0, late - n % 100 * .01)
+        time.sleep(max(0, start + n * .01 + max(held, n * 7 % 5 / 1000) - time.monotonic())); packet(b"A", p)
+
+# Pictures for its photos, without a mirror: FAKE_SENT has a word for each time it is asked, the last one again and again.
+if sys.argv[1:2] == ["photos"]:
+    with open(os.environ["FAKE_ORDERS"], "a") as f: f.write(" ".join(sys.argv[1:]) + "\n")
+    with open(os.environ["FAKE_ORDERS"] + ".sent", "a+") as f:
+        f.write("x"); words = os.environ.get("FAKE_SENT", "there").split()
+        print(words[min(f.tell(), len(words)) - 1])
+    sys.exit()
+
+# Scenes separated by "|" are played one per start, the last one again and again.
+scenes = os.environ.get("FAKE_SCENE", "state searching").split("|")
+if len(scenes) > 1:
+    with open(os.environ["FAKE_ORDERS"] + ".starts", "a+") as f:
+        f.write("x")
+        scenes = scenes[min(f.tell(), len(scenes)) - 1:]
+
+unlocks = locks = False; wakes = deaf = 0
+for step in scenes[0].split(","):
+    if step == "exit":
+        sys.exit(1)
+    elif step.startswith("pause "):
+        time.sleep(float(step[6:]))
+    elif step == "wait":  # for the passcode
+        line = sys.stdin.readline()
+        while line and not line.startswith("p "):
+            line = sys.stdin.readline()
+        with open(os.environ["FAKE_ORDERS"], "a") as f:
+            f.write(line)
+    elif step == "unlocks":
+        unlocks = True
+    elif step == "locks":
+        locks = True
+    elif step.startswith("wakes "):
+        wakes = float(step[6:])
+    elif step.startswith("deaf "):
+        deaf = int(step[5:])
+    elif step.split()[0] == "picture":
+        with open(os.environ["_".join(["FAKE_PICTURE"] + step.split()[1:])], "rb") as f:
+            picture(time.monotonic(), f.read())
+    elif step.startswith("play "):
+        threading.Thread(target=play, args=(int(step[5:]),), daemon=True).start()
+    elif step.startswith("sound "):
+        threading.Thread(target=sound, args=(int(step[6:]),), daemon=True).start()
+    elif step.startswith("copied "):
+        packet(b"C", b"t" + step[7:].encode())
+    else:
+        packet(b"E", step.encode())
+
+for line in sys.stdin:
+    if path := os.environ.get("FAKE_ORDERS"):
+        with open(path, "a") as f:
+            f.write(line)
+    if line.strip() == "w":
+        threading.Timer(wakes, packet, (b"E", b"awake")).start()
+    if line.startswith("watched "):
+        watched.set() if line.strip() == "watched 1" else watched.clear()
+    if line.strip() == "b lock" and locks:
+        packet(b"E", b"locked")
+    if line.startswith("turn "):
+        packet(b"E", b"turn 3" if line.strip() == "turn left" else b"turn 1")
+    if line.startswith("p "):
+        packet(b"E", b"typed deaf" if deaf else b"typed heard")
+        if unlocks and not deaf:
+            packet(b"E", b"unlocked")
+        deaf = max(0, deaf - 1)
+    if line.strip() == "quit":
+        os._exit(0)

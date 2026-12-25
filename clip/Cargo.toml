@@ -1,0 +1,29 @@
+[package]
+name = "omaphone-clip"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Built on its own: what always runs has nothing of the mirror in it.
+[workspace]
+
+[dependencies]
+idevice = { path = "../idevice", default-features = false, features = ["ring", "remote_pairing", "core_device", "cryptexd", "tunnel_tcp_stack", "rsd", "tss", "tcp"] }
+tokio = { version = "1.43", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+socket2 = { version = "0.6", features = ["all"] }
+libc = "0.2.192"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[features]
+# For the tests: a radio and an iPhone that are only played.
+trial = []
+
+[profile.service]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

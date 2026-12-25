@@ -1,0 +1,17 @@
+[Unit]
+Description=The clipboard shared with the iPhone
+PartOf=graphical-session.target
+After=graphical-session.target
+
+# It gives up its right by itself: NoNewPrivileges would keep it from having it at all.
+[Service]
+ExecStart=@PREFIX@/lib/omaphone/omaphone-clip
+Restart=on-failure
+RestartSec=5
+RestartSteps=4
+RestartMaxDelaySec=60
+RestartPreventExitStatus=78
+MemoryMax=64M
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Omaphone
+Comment=Your iPhone on the desktop, over Wi-Fi
+Comment[fr]=Ton iPhone sur le bureau, en Wi-Fi
+Exec=omaphone
+Icon=omaphone
+Terminal=false
+Categories=Utility;
+Keywords=iphone;mirror;miroir;ios;
+StartupWMClass=omaphone
