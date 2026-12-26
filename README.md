@@ -252,7 +252,16 @@ The service opens the channel they come through by itself, again after each time
 
 The same service sends each sound to one place only: what you start from the mirror plays on the computer while the iPhone keeps quiet, and everything else stays on the iPhone. The iPhone gets its own volume back afterwards. Without the service, both play.
 
-`~/.config/omaphone/notifications.json` can leave apps out (`exclude`, a list of app identifiers).
+`~/.config/omaphone/notifications.json` can leave apps out (`exclude`, a list of app identifiers). It can also keep quiet about an app that already tells you on the computer (`told_here`), so that a message or a call isn't shown twice:
+
+```json
+{ "told_here": {
+  "com.google.Gmail": { "window": "mail.google.com" },
+  "com.example.chat": { "file": "~/.local/state/chat/last-notice" }
+} }
+```
+
+`window` is part of the class of an open window, `process` the name of a running program, and `file` a file that the program on the computer touches each time it tells you something. With a file, nothing is lost: if the computer said nothing, the iPhone's notification is shown after all, a call after 3 seconds and a message after 20.
 
 ### The clipboard without the mirror
 

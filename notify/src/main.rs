@@ -42,6 +42,11 @@ const GRACE: f32 = 3.0;
 const LATE: (Duration, usize) = (Duration::from_secs(3600), 10);
 /// Nobody lets it ring longer.
 const RINGS: Duration = Duration::from_secs(120);
+/// How long a call waits for this computer's own app to ring, and how much
+/// closer to it than for a message the app must have spoken: what it told
+/// before that was something else, and no call may be lost.
+const CALL_HELD: Duration = Duration::from_secs(3);
+const CALL_SINCE: Duration = Duration::from_secs(15);
 /// How long somebody may be talking on the iPhone after a call was answered.
 const TALKS: Duration = Duration::from_secs(2 * 3600);
 
@@ -462,6 +467,12 @@ impl Service {
             let card = card::call(name, &title, &text, french());
             // One that doesn't ring there doesn't here.
             if !n.silent && !self.calls.contains_key(&uid) { self.calls.insert(uid, Call { since: Instant::now(), refused: false }); self.say_call().await }
+            // This computer's own app may be about to ring for it: two cards
+            // for one call, and nobody knows which to press.
+            if let Some(rule @ ToldHere::File(_)) = Wishes::read().told_here.remove(&app) {
+                let (now, since) = (Instant::now(), SystemTime::now() + CALL_SINCE);
+                return self.held.push((now + CALL_HELD, since, rule, Some(uid), app, card));
+            }
             return self.show(Some(uid), app, card, None).await;
         }
         let card = card(name, &title, &subtitle, &text);
