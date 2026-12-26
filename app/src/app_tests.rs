@@ -709,6 +709,27 @@ fn locked_again() {
     assert_eq!(b.all_orders(), ["w", "p 1234", "clip 1"]);
 }
 
+/// After an update of iOS, a locked iPhone keeps its answer: the window says what to do.
+#[test]
+#[ignore]
+fn kept_waiting() {
+    let mut b = Bench::new("state searching,pause 0.2,state preparing,pause 0.4,state held,pause 0.8,error image,exit");
+    let says = |b: &Bench| crate::ui::Arrival::words(&b.app.view());
+    b.until("it is prepared", |a| a.status == Status::Preparing);
+    b.until("it keeps its answer", |a| a.status == Status::Held);
+    assert_eq!(says(&b), "Unlock your iPhone and leave its screen on, so that it can finish…");
+    b.run(500);
+    b.shot("kept_waiting");
+    // It isn't tried again by itself, which would send all of it once more.
+    b.until("given up", |a| matches!(a.status, Status::Failed(_)));
+    assert!(says(&b).starts_with("Your iPhone didn't take the developer image."));
+    b.run(600);
+    b.shot("not_taken");
+    let r = b.app.arrival.button();
+    b.click(r.middle());
+    b.until("another try", |a| a.status == Status::Searching);
+}
+
 /// Whoever used it by hand put it down, and it got locked: nothing opens it, and that is
 /// what the window says. While it is really being opened, it says that.
 #[test]

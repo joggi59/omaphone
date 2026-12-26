@@ -75,8 +75,8 @@ pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<New
                 let n = |i: usize| w.get(i).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
                 if let Some(&l) = w.first() && ["locked", "unlocked"].contains(&l) { locked.set(l == "locked") }
                 let _ = news.send(match (w.first().copied().unwrap_or(""), w.get(1).copied().unwrap_or("")) {
-                    ("state", s) => News::Status(match s { "searching" => Status::Searching, "preparing" => Status::Preparing, "connecting" => Status::Connecting, "waking" => Status::Waking, "ready" => Status::Ready, _ => continue }),
-                    ("error", e) => { end = Err(match e { "notfound" => Why::NotFound, "unpaired" => Why::Unpaired, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost, _ => Why::Other }); break }
+                    ("state", s) => News::Status(match s { "searching" => Status::Searching, "preparing" => Status::Preparing, "held" => Status::Held, "connecting" => Status::Connecting, "waking" => Status::Waking, "ready" => Status::Ready, _ => continue }),
+                    ("error", e) => { end = Err(match e { "notfound" => Why::NotFound, "unpaired" => Why::Unpaired, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost, "image" => Why::Image, _ => Why::Other }); break }
                     ("screen", _) => News::Screen(n(1), n(2)), ("sized", _) => News::Sized(n(1), n(2)), ("color", _) => News::Colour(n(1) as u32),
                     ("turn", _) => News::Turned(match n(1) { 2 => 2, 3 => 3, 4 => 1, _ => 0 }),
                     ("locked", _) => News::Locked(true), ("unlocked", _) => News::Locked(false), ("awake", _) => News::Awake, ("typed", w) => News::Typed(w == "heard"), ("missing", w) => News::Missing(w == "enter"), ("asks", w) => News::Prompt(w != "nothing"), _ => continue,

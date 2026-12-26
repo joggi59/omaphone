@@ -32,6 +32,7 @@ const INFO: &str = "com.apple.coredevice.deviceinfo";
 pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>, pictures: Pictures, opened: bool, hole: Rc<Cell<Hole>>, fits: Rc<Cell<(i32, i32)>>) -> Result<(), Why> {
     let end = session(&mut orders, &news, &pictures, opened, hole.clone(), &fits).await.map_err(|e| match e.to_string().as_str() {
         "unpaired" => Why::Unpaired, "notfound" => Why::NotFound, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost,
+        "image" => { eprintln!("omaphone: the iPhone got the developer image, but never said that it took it"); Why::Image }
         other => { eprintln!("omaphone: {}", brief(other)); Why::Other }
     });
     // What was typed since then went nowhere.
@@ -136,7 +137,7 @@ async fn session(orders: &mut UnboundedReceiver<Order>, news: &UnboundedSender<N
     let _ = news.send(News::Status(Status::Searching));
     let mut l = link::connect(Duration::from_secs(14)).await?;
     if !l.rsd.services.contains_key(link::SCREEN) { let _ = news.send(News::Status(Status::Preparing)); }
-    if link::ensure_image(&mut l).await? { drop(l); l = link::connect(Duration::from_secs(30)).await?; }
+    if link::ensure_image(&mut l, Duration::from_secs(600), || { let _ = news.send(News::Status(Status::Held)); }).await? { drop(l); l = link::connect(Duration::from_secs(30)).await?; }
     let _ = news.send(News::Status(Status::Connecting));
     let mut way = Way { net: l.net.clone(), rsd: l.rsd.clone() };
     if let Some(c) = l.rsd.properties.get("DeviceEnclosureColor").and_then(|c| c.as_string()).and_then(|c| c.parse().ok()) { let _ = news.send(News::Colour(c)); }

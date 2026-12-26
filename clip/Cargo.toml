@@ -21,6 +21,9 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # For the tests: a radio and an iPhone that are only played.
 trial = []
 
+[dev-dependencies]
+tokio = { version = "1.43", features = ["test-util"] }
+
 [profile.service]
 inherits = "release"
 opt-level = "s"

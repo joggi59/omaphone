@@ -63,7 +63,7 @@ struct Own { way: Way, _link: Link }
 impl Own {
     async fn open() -> Res<Self> {
         let mut l = link::connect(Duration::from_secs(14)).await?;
-        if link::ensure_image(&mut l).await? { drop(l); l = link::connect(Duration::from_secs(30)).await?; }
+        if link::ensure_image(&mut l, Duration::from_secs(60), || ()).await? { drop(l); l = link::connect(Duration::from_secs(30)).await?; }
         Ok(Self { way: Way { net: l.net.clone(), rsd: l.rsd.clone() }, _link: l })
     }
     async fn send(&mut self, photos: &[Photo]) -> Res<Sent> {
@@ -90,6 +90,7 @@ async fn send(desk: Option<&Connection>, files: &[String], own: &mut Option<Own>
         "unpaired" => Err(T("No iPhone is paired with this computer yet.")),
         "notfound" => Err(T("Your iPhone can't be found. It has to be on the same Wi-Fi as this computer.")),
         "stranger" => Err(T("Another device answers in your iPhone's place. Nothing was sent to it.")),
+        "image" => Err(T("Your iPhone didn't take the developer image. Unlock it, leave its screen on, and try again.")),
         _ => Ok(Sent::Lost),
     }
 }

@@ -48,7 +48,7 @@ async fn mirror() -> bool {
 async fn reach() -> Res<Link> {
     let mut l = link::connect(Duration::from_secs(6)).await?;
     // After it has restarted, the iPhone may have forgotten this.
-    if !l.rsd.services.contains_key(SERVICE) && link::ensure_image(&mut l).await? { drop(l); l = link::connect(Duration::from_secs(30)).await? }
+    if !l.rsd.services.contains_key(SERVICE) && link::ensure_image(&mut l, Duration::from_secs(60), || ()).await? { drop(l); l = link::connect(Duration::from_secs(30)).await? }
     Ok(l)
 }
 

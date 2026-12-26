@@ -98,7 +98,7 @@ Change Omarchy's theme and Omaphone changes with it, at once. Even its metal can
 | **Developer Mode** turned on, on the iPhone | A switch in its settings, and a restart. It has to stay on |
 | A computer with **Omarchy** | Both on the same Wi-Fi |
 | **A developer image for iOS** | Not included, and not free to use everywhere: [read this first](#the-developer-image) |
-| Internet access, for the iPhone's first opening | And again after each of its restarts |
+| Internet access, for the iPhone's first opening | And again after an update of iOS, or a restart |
 | About 1.5 GB of free space | To build it. Most of it can be given back afterwards |
 
 It is young: so far it was only used with one iPhone and one ARM computer. I would love to [hear how it goes](https://github.com/joggi59/omaphone/issues) for you, good or bad.
@@ -152,7 +152,7 @@ It says that it waits for the iPhone. On the iPhone, open Settings › Developer
 sudo ufw delete allow 49717/tcp
 ```
 
-**5. Open it.** Run `omaphone`, or choose it in the app launcher. The first opening takes longer than the next ones. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
+**5. Open it.** Run `omaphone`, or choose it in the app launcher. The first opening takes longer than the next ones: unlock the iPhone and leave its screen on until you see it here. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
 
 That's all. The rest is up to you: [the shortcut](#the-shortcut-and-the-gestures), [the widget in the bar](#the-widget-in-the-bar), [the notifications](#notifications), [the clipboard](#the-clipboard-without-the-mirror), [the pictures](#a-picture-for-its-photos).
 
@@ -168,7 +168,7 @@ Close Omaphone and run `omaphone` in a terminal: it writes there what went wrong
 | no iPhone is paired | do step 4 again |
 | you have another iPhone, or paired it badly | do step 4 again with `omaphone --pair --again` |
 | the mirror could not start | the terminal tells why. If it can't read `BuildManifest.plist`, or a file beside it, [the developer image](#the-developer-image) is missing or incomplete |
-| the iPhone was restarted | the next opening takes longer, and needs Internet access |
+| iOS was updated, or the iPhone restarted | the next opening takes longer, and needs Internet access. Unlock the iPhone and leave its screen on until you see it here |
 | the picture isn't smooth | come closer to the Wi-Fi, or make the window smaller |
 
 Still stuck? [Tell me](https://github.com/joggi59/omaphone/issues) what the terminal says, with your iOS version and your kind of computer. Leave out names, addresses and codes: everybody can read it.

@@ -7,16 +7,16 @@ use tokio::{io::AsyncWriteExt, sync::{mpsc::{UnboundedReceiver, UnboundedSender,
 use crate::{bus::{self, Ask}, coded::Pictures, fake, link, photo::{Photo, Sent}, session, sound::Sound, typist::Hole, ui::T, whose::{Iphone, Player, Whose}, window::Bell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Why { NotFound, Unpaired, Stranger, Closed, Lost, Engine, Other }
+pub enum Why { NotFound, Unpaired, Stranger, Closed, Lost, Image, Engine, Other }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status { Stopped, Searching, Preparing, Connecting, Waking, Ready, Returning, Asleep, Failed(Why) }
+pub enum Status { Stopped, Searching, Preparing, Held, Connecting, Waking, Ready, Returning, Asleep, Failed(Why) }
 
 impl Status {
     /// Its name on the bus, and why when it failed.
     pub fn words(self) -> (&'static str, &'static str) {
-        let name = match self { Self::Stopped => "stopped", Self::Searching => "searching", Self::Preparing => "preparing", Self::Connecting => "connecting", Self::Waking => "waking", Self::Ready => "ready", Self::Returning => "returning", Self::Asleep => "asleep", Self::Failed(_) => "failed" };
-        let why = match self { Self::Failed(w) => match w { Why::NotFound => "notfound", Why::Unpaired => "unpaired", Why::Stranger => "stranger", Why::Closed => "closed", Why::Lost => "lost", Why::Engine => "engine", Why::Other => "other" }, _ => "" };
+        let name = match self { Self::Stopped => "stopped", Self::Searching => "searching", Self::Preparing => "preparing", Self::Held => "held", Self::Connecting => "connecting", Self::Waking => "waking", Self::Ready => "ready", Self::Returning => "returning", Self::Asleep => "asleep", Self::Failed(_) => "failed" };
+        let why = match self { Self::Failed(w) => match w { Why::NotFound => "notfound", Why::Unpaired => "unpaired", Why::Stranger => "stranger", Why::Closed => "closed", Why::Lost => "lost", Why::Image => "image", Why::Engine => "engine", Why::Other => "other" }, _ => "" };
         (name, why)
     }
 }
@@ -211,7 +211,7 @@ impl Life {
             let why = why.err().unwrap_or(Why::Closed);
             if self.status == Status::Ready { (lost, stumbles) = (None, 0) }
             if why == Why::Lost && lost.is_none() { lost = Some(Instant::now()) }
-            let away = lost.is_some_and(|l| l.elapsed() < PATIENCE) && !matches!(why, Why::Unpaired | Why::Engine | Why::Stranger);
+            let away = lost.is_some_and(|l| l.elapsed() < PATIENCE) && !matches!(why, Why::Unpaired | Why::Image | Why::Engine | Why::Stranger);
             // On an iPhone that was asleep, something may not be up yet: a start
             // that fails is made again before anybody hears of it.
             let stumbled = !away && self.status != Status::Ready && matches!(why, Why::Other | Why::Closed) && stumbles < 3;
@@ -387,7 +387,7 @@ impl Life {
     /// waited for forever. One that is still looked for has nothing to get back,
     /// unless it was lost on the way.
     async fn leave(&self, to: &UnboundedSender<Order>, run: &mut Pin<Box<dyn Future<Output = Result<(), Why>>>>) -> Result<(), Why> {
-        if matches!(self.status, Status::Searching | Status::Preparing) || self.status == Status::Returning && !self.opened && !session::dimmed() { return Ok(()) }
+        if matches!(self.status, Status::Searching | Status::Preparing | Status::Held) || self.status == Status::Returning && !self.opened && !session::dimmed() { return Ok(()) }
         let _ = to.send(Order::Quit);
         tokio::time::timeout(Duration::from_secs(7), run).await.unwrap_or(Ok(()))
     }

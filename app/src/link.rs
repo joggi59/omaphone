@@ -243,15 +243,29 @@ fn recognise(rsd: &RsdHandshake) -> Res<()> {
     }
 }
 
-/// The screen and touch services come with the developer image, which the
-/// iPhone forgets at each restart. Returns true when it had to be loaded.
-pub async fn ensure_image(link: &mut Link) -> Res<bool> {
+/// The screen and touch services come with the developer image, which the iPhone
+/// forgets when iOS is updated, and may when it restarts. Returns true when it had to
+/// be loaded. It can take all of it and then say nothing, as one did until it was unlocked
+/// by hand: `slow` is called once it takes long, and after `most` it is given up.
+pub async fn ensure_image(link: &mut Link, most: Duration, slow: impl FnOnce()) -> Res<bool> {
     if link.rsd.services.contains_key(SCREEN) { return Ok(false) }
-    if installed_ddi(&mut link.net, &mut link.rsd).await?.is_none() {
-        let assets = Cryptex1Assets::load(data_dir().join("ddi").to_str().ok_or("path")?).await?;
-        install_ddi(&mut link.net, &mut link.rsd, &assets).await?;
-    }
-    Ok(true)
+    let work = async {
+        if installed_ddi(&mut link.net, &mut link.rsd).await?.is_none() {
+            let assets = Cryptex1Assets::load(data_dir().join("ddi").to_str().ok_or("path")?).await?;
+            install_ddi(&mut link.net, &mut link.rsd, &assets).await?;
+        }
+        Ok(true)
+    };
+    held(work, most, slow).await
+}
+
+/// Longer than the image takes to get there and to be taken by an iPhone that is open.
+const LONG: Duration = Duration::from_secs(20);
+async fn held<T>(work: impl Future<Output = Res<T>>, most: Duration, slow: impl FnOnce()) -> Res<T> {
+    let mut work = std::pin::pin!(work);
+    if let Ok(done) = timeout(LONG.min(most), &mut work).await { return done }
+    slow();
+    timeout(most.saturating_sub(LONG), work).await.unwrap_or_else(|_| Err("image".into()))
 }
 
 #[cfg(test)]
@@ -267,6 +281,21 @@ mod tests {
         assert_eq!([(100, 7), (100, 7), (100, 9), (100, 9), (400, 9), (400, 9), (400, 10), (700, 10), (700, 10)].map(|(came, early)| e.waits(t, came, early)), [false, false, true, true, false, false, true, false, false]);
         // Heard again since: it begins anew.
         assert_eq!([(1, 12), (1, 12), (1, 13)].map(|(s, early)| e.waits(t + Duration::from_secs(s), 700, early)), [false, false, true]);
+    }
+
+    /// The iPhone may keep its answer until it is unlocked by hand: that is said once, and
+    /// it is waited for, but not for ever.
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_is_kept() {
+        let (told, most) = (std::cell::Cell::new(0), Duration::from_secs(600));
+        let after = |s: u64| held(async move { sleep(Duration::from_secs(s)).await; Ok(s) }, most, || told.set(told.get() + 1));
+        assert_eq!((after(5).await.unwrap(), told.get()), (5, 0));
+        assert_eq!((after(300).await.unwrap(), told.get()), (300, 1));
+        let began = Instant::now();
+        assert_eq!(after(10_000).await.unwrap_err().to_string(), "image");
+        assert_eq!((began.elapsed().as_secs(), told.get()), (600, 2));
+        // What it does answer is passed on as it is.
+        assert_eq!(held(async { Err::<(), _>("no".into()) }, most, || ()).await.unwrap_err().to_string(), "no");
     }
 
     /// What was given to it, and what of that has arrived.
