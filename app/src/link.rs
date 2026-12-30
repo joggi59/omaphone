@@ -30,6 +30,10 @@ pub fn keep(name: &str, bytes: &[u8]) -> Res<()> {
     Ok(std::fs::rename(part, path)?)
 }
 
+pub fn is_paired() -> bool { data_dir().join("pairing.plist").exists() }
+/// The developer image, which the user brings.
+pub fn has_image() -> bool { data_dir().join("ddi/BuildManifest.plist").exists() }
+
 /// The devices that say they can be reached, as they say it. Avahi remembers
 /// them, so those that are there come at once, and the others as they wake up.
 struct Seen { bus: Connection, events: MessageStream }
@@ -251,6 +255,7 @@ pub async fn ensure_image(link: &mut Link, most: Duration, slow: impl FnOnce()) 
     if link.rsd.services.contains_key(SCREEN) { return Ok(false) }
     let work = async {
         if installed_ddi(&mut link.net, &mut link.rsd).await?.is_none() {
+            if !has_image() { return Err("noddi".into()) }
             let assets = Cryptex1Assets::load(data_dir().join("ddi").to_str().ok_or("path")?).await?;
             install_ddi(&mut link.net, &mut link.rsd, &assets).await?;
         }

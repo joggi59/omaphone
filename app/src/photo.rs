@@ -87,7 +87,7 @@ async fn send(desk: Option<&Connection>, files: &[String], own: &mut Option<Own>
     *own = None;
     eprintln!("omaphone: {e}");
     match e.to_string().as_str() {
-        "unpaired" => Err(T("No iPhone is paired with this computer yet.")),
+        "unpaired" => Err(T("No iPhone is paired with this computer yet.")), "noddi" => Err(T("The developer image for iOS is missing from ~/.local/share/omaphone/ddi.")),
         "notfound" => Err(T("Your iPhone can't be found. It has to be on the same Wi-Fi as this computer.")),
         "stranger" => Err(T("Another device answers in your iPhone's place. Nothing was sent to it.")),
         "image" => Err(T("Your iPhone didn't take the developer image. Unlock it, leave its screen on, and try again.")),

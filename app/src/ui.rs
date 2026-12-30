@@ -15,7 +15,7 @@ pub enum Action { Close, Lock, Home, Turn, Bell, Center, Mute, Settings, Smaller
 
 /// What the controls ask of the rest.
 #[derive(Debug)]
-pub enum Do { Volume(f32), Mute, Light(u8), Speed(f32), Clipboard(bool), Cards, Modes, Frame(usize), Height(f32), Save(Secret), Forget, ShowLocked }
+pub enum Do { Volume(f32), Mute, Light(u8), Speed(f32), Clipboard(bool), Cards, Modes, Frame(usize), Height(f32), Save(Secret), Forget, ShowLocked, Another }
 
 /// All that is shown depends on this.
 pub struct View<'a> {
@@ -200,8 +200,9 @@ const CARDS: i8 = 3;
 const MODES: i8 = 4;
 const CLIPBOARD: i8 = 5;
 const UNLOCK: i8 = 6;
-const SIZE: i8 = 7;
-const DRESS: i8 = 8;
+const OTHER: i8 = 7;
+const SIZE: i8 = 8;
+const DRESS: i8 = 9;
 /// How many tenths there are from the least speed to the most.
 const TENTHS: f32 = (SPEEDS.1 - SPEEDS.0) * 10.0;
 /// The lines with a switch.
@@ -332,7 +333,7 @@ impl Sheet {
         self.out.go(self.open(v) as u8 as f32, if stays { 200 } else { 140 }, OUT, v.now);
     }
 
-    fn rows(&self, v: &View) -> Vec<i8> { if self.code_only(v) { vec![UNLOCK] } else if self.brief { vec![CARDS, MODES] } else { (0..9).collect() } }
+    fn rows(&self, v: &View) -> Vec<i8> { if self.code_only(v) { vec![UNLOCK] } else if self.brief { vec![CARDS, MODES] } else { (0..10).collect() } }
     fn near(v: &View) -> Option<usize> { HEIGHTS.iter().position(|h| (h.min(v.longest) - v.length).abs() < 12.0) }
     fn speed(&self, v: &View) -> f32 { (v.settings.speed - SPEEDS.0) / (SPEEDS.1 - SPEEDS.0) }
 
@@ -343,7 +344,7 @@ impl Sheet {
             LIGHT => out.push(Do::Light((v.settings.light as f32 + way).clamp(0.0, 16.0) as u8)),
             SPEED => out.push(Do::Speed(((v.settings.speed + way * 0.1) * 10.0).round() / 10.0)),
             CARDS => if v.told() != (way > 0.0) { out.push(Do::Cards) },
-            MODES => if way > 0.0 { self.pick(v, out) },
+            MODES | OTHER => if way > 0.0 { self.pick(v, out) },
             CLIPBOARD => out.push(Do::Clipboard(way > 0.0)),
             UNLOCK => if (way > 0.0) != (v.passcode == Passcode::Yes) { self.pick(v, out) },
             SIZE => if let Some(h) = if way > 0.0 { HEIGHTS.iter().find(|h| **h > v.length + 12.0) } else { HEIGHTS.iter().rev().find(|h| **h < v.length - 12.0) } { out.push(Do::Height(*h)) },
@@ -358,6 +359,8 @@ impl Sheet {
             CARDS => out.push(Do::Cards),
             // The iPhone's own list comes instead.
             MODES => { self.close(v, out); out.push(Do::Modes) }
+            // The one there is stays until the other has taken its place.
+            OTHER => { self.shown = false; out.push(Do::Another) }
             CLIPBOARD => out.push(Do::Clipboard(!v.settings.clipboard)),
             UNLOCK => if v.passcode == Passcode::Yes { out.push(Do::Forget) } else if !self.code_only(v) { self.typing = !self.typing; self.field = self.typing; self.wipe() },
             _ => {}
@@ -397,7 +400,7 @@ impl Sheet {
 
     #[cfg(test)]
     pub fn whereis(&self, what: &str) -> Option<Rect> {
-        let s = match what { "sound" => Spot::Slider(SOUND), "light" => Spot::Slider(LIGHT), "speed" => Spot::Slider(SPEED), "speaker" => Spot::Speaker, "cards" => Spot::Row(CARDS), "modes" => Spot::Row(MODES), "clipboard" => Spot::Row(CLIPBOARD), "unlock" => Spot::Row(UNLOCK), "orange" => Spot::Body(4), "none" => Spot::Body(6), _ => return None };
+        let s = match what { "sound" => Spot::Slider(SOUND), "light" => Spot::Slider(LIGHT), "speed" => Spot::Slider(SPEED), "speaker" => Spot::Speaker, "cards" => Spot::Row(CARDS), "modes" => Spot::Row(MODES), "clipboard" => Spot::Row(CLIPBOARD), "unlock" => Spot::Row(UNLOCK), "other" => Spot::Row(OTHER), "orange" => Spot::Body(4), "none" => Spot::Body(6), _ => return None };
         self.areas.iter().find(|a| a.1 == s).map(|a| a.0)
     }
     /// Whether a slider is there.
@@ -569,7 +572,7 @@ impl Sheet {
         let (only, here) = (self.code_only(v), self.rows(v));
         let mut y = y0 + p.heading(if only { T("The iPhone is locked") } else if self.brief { T("The iPhone's notifications") } else { T("With this computer") }, x, y0) + gap;
         let saved = v.passcode == Passcode::Yes;
-        for (place, sign, name) in [(CARDS, if v.told() { BELL.0 } else { BELL.1 }, if self.brief { T("On this computer") } else { T("Notifications") }), (MODES, "󰽥", T("Modes: Sleep, Work…")), (CLIPBOARD, "󰅌", T("Shared clipboard")), (UNLOCK, if saved { "󰌿" } else { "󰌾" }, T("Unlock automatically"))] {
+        for (place, sign, name) in [(CARDS, if v.told() { BELL.0 } else { BELL.1 }, if self.brief { T("On this computer") } else { T("Notifications") }), (MODES, "󰽥", T("Modes: Sleep, Work…")), (CLIPBOARD, "󰅌", T("Shared clipboard")), (UNLOCK, if saved { "󰌿" } else { "󰌾" }, T("Unlock automatically")), (OTHER, "\u{F011C}", T("Pair another iPhone"))] {
             if !here.contains(&place) { continue }
             let switch = SWITCHES.iter().position(|s| *s == place);
             let (row, _) = p.row(place, self.cursor == place, (x, y, w), sign, name, slot, if switch.is_some() { "" } else if v.words.right_to_left { "󰅁" } else { "󰅂" }, 0.0);
@@ -689,7 +692,7 @@ impl Arrival {
     pub fn tick(&mut self, v: &View, sheet: bool) {
         self.leaving = v.open;
         if !self.leaving && self.gone > 0.0 { self.gone = 0.0; self.last = None }
-        self.busy = !v.open && !matches!(v.status, Status::Failed(_) | Status::Asleep) && !v.resting && !sheet;
+        self.busy = !v.open && !matches!(v.status, Status::Failed(_) | Status::Asleep) && !matches!(v.status, Status::Pairing { step, .. } if step.waits()) && !v.resting && !sheet;
         self.calm.go(!self.busy as u8 as f32, 400, CUBIC, v.now);
         if !self.moving(v.now) { self.last = None }
     }
@@ -704,19 +707,29 @@ impl Arrival {
     }
     #[cfg(test)]
     pub fn button(&self) -> Rect { self.button }
-    fn failed(v: &View) -> bool { matches!(v.status, Status::Failed(_) | Status::Asleep) }
+    /// What its button says, when it has one. They all start again with what there is.
+    fn way_on(v: &View) -> Option<&'static str> { match v.status { Status::Failed(_) => Some(T("Try again")), Status::Asleep => Some(T("Open")), Status::Pairing { step, another: true } if step.part().is_some() => Some(T("Cancel")), _ => None } }
     pub fn over(&mut self, at: Option<(f32, f32)>) { self.hot = at.is_some_and(|(x, y)| self.button.has(x, y)) }
     pub fn press(&mut self) -> bool { self.down = self.hot; self.down }
     pub fn release(&mut self) -> bool { std::mem::take(&mut self.down) && self.hot }
 
+    pub fn failure(why: Why) -> &'static str {
+        match why {
+            Why::Lost | Why::NotFound => T("Your iPhone can't be found. It has to be on the same Wi-Fi as this computer."),
+            Why::Unpaired => T("No iPhone is paired with this computer yet."),
+            Why::Stranger => T("Another device answers in your iPhone's place. Nothing was sent to it."),
+            Why::Closed => T("The iPhone ended the connection."),
+            Why::Image => T("Your iPhone didn't take the developer image. Unlock it, leave its screen on, and try again."),
+            Why::NoImage => T("The developer image for iOS is missing from ~/.local/share/omaphone/ddi."),
+            Why::Mute => T("Your iPhone is plugged in, but nothing here speaks with it over the cable. The package usbmuxd is needed."),
+            Why::Refused => T("Your iPhone refuses to be paired. Unlock it, plug it in again, and try again."),
+            Why::Engine | Why::Other => T("The mirror could not start."),
+        }
+    }
     pub fn words(v: &View) -> &'static str {
         match v.status {
-            Status::Failed(Why::Lost | Why::NotFound) => T("Your iPhone can't be found. It has to be on the same Wi-Fi as this computer."),
-            Status::Failed(Why::Unpaired) => T("No iPhone is paired with this computer yet."),
-            Status::Failed(Why::Stranger) => T("Another device answers in your iPhone's place. Nothing was sent to it."),
-            Status::Failed(Why::Closed) => T("The iPhone ended the connection."),
-            Status::Failed(Why::Image) => T("Your iPhone didn't take the developer image. Unlock it, leave its screen on, and try again."),
-            Status::Failed(_) => T("The mirror could not start."),
+            Status::Failed(why) => Self::failure(why),
+            Status::Pairing { step, .. } => step.words(),
             Status::Asleep => T("Closed while the computer slept."),
             Status::Returning => T("Connection lost. Getting your iPhone back…"),
             Status::Preparing => T("Preparing the iPhone, after its restart…"),
@@ -741,6 +754,13 @@ impl Arrival {
         let (width, gap) = (p.w - 72.0 * u, 18.0 * u);
         let mut y = self.name.bottom() + 26.0 * u;
         // A terminal's own way of saying that it is at work.
+        // Where it stands, among the things to do by hand.
+        if let Status::Pairing { step, .. } = v.status && let Some(part) = step.part() {
+            let (long, thick, room) = (22.0 * u, (3.0 * u).max(2.0), 6.0 * u);
+            let from = p.x + (p.w - 3.0 * long - 2.0 * room) / 2.0;
+            for i in 0..3u8 { let at = if v.words.right_to_left { 2 - i } else { i }; d.shape(rect(from + at as f32 * (long + room), y, long, thick), if i < part { (t.accent(), 1.0) } else { (t.front(), 0.2) }, if t.radius > 0.0 { thick / 2.0 } else { 0.0 }, None) }
+            y += thick + gap;
+        }
         if self.busy {
             const TURNS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let l = d.label(TURNS[(self.time * 12.5) as usize % 10], hand((22.0 * u).round().max(14.0), t.accent()));
@@ -750,8 +770,8 @@ impl Arrival {
         let l = d.label(v.words.say(Self::words(v)), hand((14.0 * u).round().max(11.0), t.front()).within(width).centred());
         d.text(&l, p.x + 36.0 * u, y, 1.0);
         y += l.h + gap;
-        if Self::failed(v) {
-            let l = d.label(v.words.say(if v.status == Status::Asleep { T("Open") } else { T("Try again") }), hand((14.0 * u).round().max(12.0), t.on_accent()));
+        if let Some(words) = Self::way_on(v) {
+            let l = d.label(v.words.say(words), hand((14.0 * u).round().max(12.0), t.on_accent()));
             let (w, h) = (l.w + 32.0 * u, l.h + 16.0 * u);
             self.button = rect(p.x + (p.w - w) / 2.0, y, w, h);
             let c = t.accent();

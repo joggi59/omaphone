@@ -115,12 +115,12 @@ If you have one that you may use here, this is what Omaphone expects: its files 
 
 ## Try it, step by step
 
-Five steps, and you only do them once.
+Four steps, and you only do them once.
 
 **1. Build it.** In a terminal:
 
 ```bash
-omarchy-pkg-add git base-devel rust ffmpeg pipewire pango libxkbcommon wayland mesa avahi libsecret
+omarchy-pkg-add git base-devel rust ffmpeg pipewire pango libxkbcommon wayland mesa avahi libsecret usbmuxd
 git clone https://github.com/joggi59/omaphone
 cd omaphone
 bin/build      # a few minutes
@@ -137,22 +137,16 @@ ls ~/.local/share/omaphone/ddi/BuildManifest.plist
 
 If not, stop here: the mirror won't open without it. [The notifications](#notifications) work all the same.
 
-**3. Get the iPhone ready.** Turn on Settings › Privacy & Security › Developer Mode. The iPhone restarts, then asks you to confirm. If that line isn't there, it shows up once the iPhone was plugged into a Mac with Xcode open.
+**3. Open it, and plug the iPhone in.** Both on the same Wi-Fi, run `omaphone`, or choose it in the app launcher. As it knows no iPhone yet, its window says what to do, one thing at a time, and goes on by itself:
 
-**4. Pair them.** Both on the same Wi-Fi. On the computer:
+- Plug the iPhone in with its cable, unlock it and tap "Trust".
+- If Developer Mode is off, turn it on in Settings › Privacy & Security › Developer Mode, at the very bottom. If that line isn't there, leave the iPhone plugged in: Omaphone asks it to show it. The iPhone restarts, then asks you to confirm.
 
-```bash
-sudo ufw allow 49717/tcp
-omaphone --pair
-```
+It worked if the window says "Done. You can unplug it." There is no code to type and nothing to open in the firewall, and the cable isn't needed any more: from then on everything goes over Wi-Fi.
 
-It says that it waits for the iPhone. On the iPhone, open Settings › Developer, choose "Omarchy" among the Macs to pair with, and type the code that the terminal shows. Once the terminal says "Paired", close the door again:
+This way of pairing is new. With a real iPhone, the pairing itself and the connection over Wi-Fi after it were tried, with Developer Mode on already; the rest was only tried with a simulated one. If it stops somewhere, [tell me](https://github.com/joggi59/omaphone/issues) what the window says, and [pair them with a code](#without-a-cable) meanwhile.
 
-```bash
-sudo ufw delete allow 49717/tcp
-```
-
-**5. Open it.** Run `omaphone`, or choose it in the app launcher. The first opening takes longer than the next ones: unlock the iPhone and leave its screen on until you see it here. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
+**4. See it here.** The iPhone's screen opens by itself after that. The first opening takes longer than the next ones: unlock the iPhone and leave its screen on until you see it here. It asks for the iPhone's passcode once, to open the iPhone by itself from then on.
 
 That's all. The rest is up to you: [the shortcut](#the-shortcut-and-the-gestures), [the widget in the bar](#the-widget-in-the-bar), [the notifications](#notifications), [the clipboard](#the-clipboard-without-the-mirror), [the pictures](#a-picture-for-its-photos).
 
@@ -163,15 +157,32 @@ Close Omaphone and run `omaphone` in a terminal: it writes there what went wrong
 | If… | then… |
 | --- | --- |
 | `omaphone` isn't found | open a new terminal, and look whether `~/.local/bin/omaphone` is there. If not, `bin/install` didn't finish |
-| "Omarchy" doesn't show on the iPhone | check that `omaphone --pair` still waits, that both are on the same Wi-Fi, and that port 49717 is open |
+| the window still asks for the cable | try another cable: some only charge. `systemctl status usbmuxd` tells whether the iPhone is seen |
+| the iPhone never asks whether to trust the computer | unlock it, unplug it and plug it in again |
 | your iPhone can't be found | check the Wi-Fi again. A guest network keeps devices apart, and so may a VPN |
-| no iPhone is paired | do step 4 again |
-| you have another iPhone, or paired it badly | do step 4 again with `omaphone --pair --again` |
-| the mirror could not start | the terminal tells why. If it can't read `BuildManifest.plist`, or a file beside it, [the developer image](#the-developer-image) is missing or incomplete |
+| you have another iPhone, or paired it badly | choose "Pair another iPhone" in the window's settings (F1). The one there was is kept until the new one is paired |
+| you have no cable | [pair them with a code](#without-a-cable) |
+| the developer image is missing | [read what it is](#the-developer-image). Nothing else is asked of you before it is there |
+| the mirror could not start | the terminal tells why. If it can't read a file, [the developer image](#the-developer-image) is incomplete |
 | iOS was updated, or the iPhone restarted | the next opening takes longer, and needs Internet access. Unlock the iPhone and leave its screen on until you see it here |
 | the picture isn't smooth | come closer to the Wi-Fi, or make the window smaller |
 
 Still stuck? [Tell me](https://github.com/joggi59/omaphone/issues) what the terminal says, with your iOS version and your kind of computer. Leave out names, addresses and codes: everybody can read it.
+
+### Without a cable
+
+The iPhone can also be paired over Wi-Fi, with a code. Turn Developer Mode on first, then run this on the computer:
+
+```bash
+sudo ufw allow 49717/tcp
+omaphone --pair --wireless
+```
+
+On the iPhone, open Settings › Developer, choose "Omarchy" among the Macs to pair with, and type the code that the terminal shows. Once the terminal says "Paired", close the door again:
+
+```bash
+sudo ufw delete allow 49717/tcp
+```
 
 ### Or let your coding agent do it
 
@@ -190,7 +201,7 @@ Before you start
 While you work
 - Do yourself what is done on this computer. Before anything that needs my password, tell me what it changes and wait for my yes.
 - What is done on the iPhone is mine to do: tell me exactly what to tap, then wait until I say it is done.
-- "omaphone --pair" keeps waiting for the iPhone and prints a code: run it so that you can read what it prints, and pass the code on to me at once. Open TCP port 49717 for that only, and close it again afterwards, also when pairing failed.
+- In step 3, start "omaphone" and let its window guide me: it says what to do on the iPhone, and goes on by itself. Nothing has to be opened in the firewall.
 - Never ask me for the iPhone's passcode. I type it myself, in Omaphone's own window.
 - If something fails, run "omaphone" in a terminal, show me the exact message and what "If something doesn't work" says about it. Don't switch any protection off to get around it.
 
@@ -325,7 +336,7 @@ On the iPhone, forget this computer in Settings › Bluetooth, and turn Develope
 
 **Is it scrcpy for the iPhone?** It is the same idea. An iPhone asks for more preparation, though: Developer Mode, and [a developer image](#the-developer-image).
 
-**Do I need a jailbreak, a cable or an app on the iPhone?** None of them. The cable may only be needed once, for Developer Mode to show up in the settings.
+**Do I need a jailbreak, a cable or an app on the iPhone?** No jailbreak and no app. The cable is needed once, to pair them, and [there is a way without](#without-a-cable).
 
 **Does it work on another Linux than Omarchy?** Nobody has tried. It was made for Omarchy, which is Arch Linux with Hyprland: the bar, the bell, the theme and the window's rules come from there. The mirror itself needs Wayland and PipeWire.
 

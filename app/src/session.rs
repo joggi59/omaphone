@@ -31,7 +31,7 @@ const INFO: &str = "com.apple.coredevice.deviceinfo";
 /// it has to be locked again at the end, whatever happened in between.
 pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>, pictures: Pictures, opened: bool, hole: Rc<Cell<Hole>>, fits: Rc<Cell<(i32, i32)>>) -> Result<(), Why> {
     let end = session(&mut orders, &news, &pictures, opened, hole.clone(), &fits).await.map_err(|e| match e.to_string().as_str() {
-        "unpaired" => Why::Unpaired, "notfound" => Why::NotFound, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost,
+        "unpaired" => Why::Unpaired, "notfound" => Why::NotFound, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost, "noddi" => Why::NoImage,
         "image" => { eprintln!("omaphone: the iPhone got the developer image, but never said that it took it"); Why::Image }
         other => { eprintln!("omaphone: {}", brief(other)); Why::Other }
     });

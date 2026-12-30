@@ -51,7 +51,9 @@ const HELP: &str = "Omaphone: your iPhone on the desktop, over Wi-Fi.
   omaphone --open APP      open an app of the iPhone in the mirror, by its identifier
   omaphone --photo FILE…   send pictures to the iPhone's photos, through its shortcut named Photo
   omaphone --reply CARD    answer the message of a notification, by its number
-  omaphone --pair [PORT]   meet the iPhone for the first time (--again: another one)
+  omaphone --pair          meet the iPhone for the first time, over its cable (--again: another one)
+  omaphone --pair --wireless [PORT]
+                           the same without a cable, with a code, and a port open in the firewall
   omaphone --icons [APP…]  keep the logos of these apps, or of all of them
 ";
 
@@ -60,7 +62,7 @@ fn decode(mut from: coded::Coming, to: mpsc::Sender<app::Frame>, bell: window::B
     let Some(mut d) = decoder::Decoder::new() else { return eprintln!("omaphone: no HEVC decoder in FFmpeg") };
     boost::crew("decoder");
     while let Some(c) = from.next() {
-        let (data, times) = match c { Coded::Picture(data, times) => (data, times), Coded::Again(n) => { d.again(n); continue } };
+        let (data, times) = match c { Coded::Picture(data, times) => (data, times), Coded::Again(n) => { d.again(n); continue } Coded::Anew => { d.anew(); continue } };
         let began = Instant::now();
         let out = d.push(data);
         mark!("MADE {} {}", times.stamp, began.elapsed().as_micros());
@@ -83,7 +85,9 @@ fn main() -> ExitCode {
         ["--open", app] if phone::is_app(app) => Some(Ask::Open(app.into())),
         ["--reply", card] if let Ok(card) = card.parse() => return done(reply::Reply::open(card, draw::Pen::new("monospace")).and_then(|mut r| r.run())),
         ["--photo", _, ..] => return alone(photo::run(words[1..].to_vec())),
-        ["--pair", ref how @ ..] => return alone(pair::run(how.iter().find_map(|w| w.parse().ok()).unwrap_or(pair::PORT), how.contains(&"--again"))),
+        ["--pair", ref how @ ..] if how.contains(&"--wireless") => return alone(pair::by_air(how.iter().find_map(|w| w.parse().ok()).unwrap_or(pair::PORT), how.contains(&"--again"))),
+        ["--pair"] => return alone(pair::by_cable(false)),
+        ["--pair", "--again"] => return alone(pair::by_cable(true)),
         ["--icons", ref apps @ ..] => return alone(icons::run(apps.iter().map(|a| a.to_string()).collect())),
         #[cfg(feature = "trial")]
         ["--ask", what] => return alone(session::question(what.into())),

@@ -19,6 +19,8 @@ pub struct PeerDevice {
     pub name: String,
     /// Device's Unique Device Identifier
     pub remotepairing_udid: String,
+    /// What it signs with (Ed25519), only told while pairing. Local change.
+    pub public_key: Vec<u8>,
 }
 
 impl PeerDevice {
@@ -59,6 +61,7 @@ impl PeerDevice {
             model: required_string_field(dict, "model")?,
             name: required_string_field(dict, "name")?,
             remotepairing_udid: required_string_field(dict, "remotepairing_udid")?,
+            public_key: Vec::new(),
         })
     }
 }
@@ -116,7 +119,10 @@ pub(super) fn parse_peer_device_from_tlv(
     entries: &[tlv::TLV8Entry],
 ) -> Result<PeerDevice, IdeviceError> {
     let info = parse_info_dictionary_from_tlv(entries)?;
-    PeerDevice::try_from_info_dictionary(&info)
+    Ok(PeerDevice {
+        public_key: tlv::collect_component_data(entries, tlv::PairingDataComponentType::PublicKey),
+        ..PeerDevice::try_from_info_dictionary(&info)?
+    })
 }
 
 /// Computes the 6-byte mDNS `authTag` for the given `alt_irk` and `service_identifier`.

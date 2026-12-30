@@ -264,6 +264,7 @@ impl<'a> App<'a> {
             Do::Save(s) => self.send(Order::Save(s)),
             Do::Forget => self.send(Order::Forget),
             Do::ShowLocked => { self.by_hand = true; self.reopen() }
+            Do::Another => { self.resting = false; self.send(Order::Another) }
         }
     }
 
@@ -313,7 +314,7 @@ impl<'a> App<'a> {
                 self.offer.on = false;
                 self.deaf.stop();
                 if s != Status::Ready { self.quarters = 0; self.refused.stop() }
-                if matches!(s, Status::Searching | Status::Returning | Status::Asleep | Status::Stopped | Status::Failed(_)) { self.picture = false; self.lies = 0; self.release_keys(); self.leave_glass(); self.lives(true); self.veil.put(0.0) }
+                if matches!(s, Status::Searching | Status::Pairing { .. } | Status::Returning | Status::Asleep | Status::Stopped | Status::Failed(_)) { self.picture = false; self.lies = 0; self.release_keys(); self.leave_glass(); self.lives(true); self.veil.put(0.0) }
                 self.reopen();
                 self.share();
             }
@@ -376,7 +377,7 @@ impl<'a> App<'a> {
         let Some(changed) = self.unseen.with(&p, changed, shows) else { return };
         self.paint.take(&p, &changed);
         // One that comes after the end is nobody's.
-        if matches!(self.status, Status::Returning | Status::Asleep | Status::Stopped | Status::Failed(_)) { return }
+        if matches!(self.status, Status::Returning | Status::Pairing { .. } | Status::Asleep | Status::Stopped | Status::Failed(_)) { return }
         if !changed.is_empty() { self.idle = 0; self.deaf.stop() }
         if self.open { for b in changed { self.changed.push(self.paint.land(&self.stage, b)) } self.fresh = Some((self.pace.last(), times)); }
         if !self.picture { self.picture = true; self.reopen() }

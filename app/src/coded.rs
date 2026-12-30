@@ -7,8 +7,9 @@ use std::{sync::{Arc, atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}}
 #[derive(Clone, Copy, Debug)]
 pub struct Times { pub stamp: u32, pub came: Instant }
 
-/// A picture as it came; or how many more times the last one came.
-pub enum Coded { Picture(Vec<u8>, Times), Again(u32) }
+/// A picture as it came; how many more times the last one came; or that those that follow
+/// have nothing to do with it.
+pub enum Coded { Picture(Vec<u8>, Times), Again(u32), Anew }
 
 /// How many pictures were sent; which one the decoder let go last, because it
 /// said what the one before did; where the number was in that one; and which was the
@@ -38,6 +39,9 @@ fn same(a: &[u8], b: &[u8], number: Number) -> bool {
 
 impl Pictures {
     pub fn sent(&self) -> u64 { self.both.sent.load(Relaxed) }
+    /// Another session begins. Its first picture has to be shown, even if it is the very one
+    /// the last session ended with.
+    pub fn anew(&self) { let _ = self.to.send(Coded::Anew); }
     /// Nothing could be made of one that came after the first so many.
     pub fn failed(&self, after: u64) -> bool { self.both.failed.load(Relaxed) > after }
     /// False when nobody takes them any more.
@@ -72,7 +76,7 @@ mod tests {
         // The number is in eleven bits, the last of a byte and what follows.
         let number = (6, 0x01FF_C000);
         let picture = |n: u32, what: u8| [&[0, 0, 0, 1, 2, 1][..], &(0xA400_3400 | n << 14).to_be_bytes(), &[what; 40]].concat();
-        let next = |from: &mut Coming| from.already().map(|c| match c { Coded::Picture(p, _) => (p[10] as u32, false), Coded::Again(n) => (n, true) });
+        let next = |from: &mut Coming| from.already().map(|c| match c { Coded::Picture(p, _) => (p[10] as u32, false), Coded::Again(n) => (n, true), Coded::Anew => unreachable!() });
         for n in 0..5 { assert!(to.send(picture(n, 7), 400 * n)); }
         // It has to say so of the last one sent, not of an earlier one.
         assert_eq!(next(&mut from), Some((7, false)));

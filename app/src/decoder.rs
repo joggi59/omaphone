@@ -130,6 +130,8 @@ impl Decoder {
         (!inner.is_null()).then(|| Self { inner, stream: Stream::default(), last: None, trust: true, moves: 0, calm: None })
     }
 
+    /// What comes now has nothing to do with what came before.
+    pub fn anew(&mut self) { (self.stream, self.last, self.moves, self.calm) = (Stream::default(), None, 0, None) }
     /// So many more of the last one were left out.
     pub fn again(&mut self, count: u32) { self.stream.again(count) }
 
@@ -175,6 +177,16 @@ mod tests {
         film.iter().map(|p| { d.push(p.clone()); d.last.clone().unwrap() }).collect()
     }
 
+    /// The iPhone is found again as it was: its picture has to come all the same.
+    #[test]
+    fn the_same_one_in_another_session() {
+        let (first, mut d) = (&film()[0], Decoder::new().unwrap());
+        assert!(matches!(d.push(first.clone()), Out::New(..)));
+        assert!(matches!(d.push(first.clone()), Out::Same));
+        d.anew();
+        assert!(matches!(d.push(first.clone()), Out::New(p, changed) if changed == [[0, 0, p.width, p.height]]));
+    }
+
     #[test]
     fn what_shows_is_always_the_latest() {
         let (right, odd) = (plainly(&film()), far(film(), true));
@@ -213,7 +225,7 @@ mod tests {
             let before = sent;
             to.send(p.clone(), 0);
             while let Some(c) = from.already() {
-                match c { Coded::Again(n) => d.again(n), Coded::Picture(p, _) => { sent += 1; match d.push(p) { Out::New(..) => shown += 1, Out::Same => {} Out::Lost => panic!("picture {i} got lost") } if let Some(n) = d.calm { from.calm(n) } } }
+                match c { Coded::Anew => unreachable!(), Coded::Again(n) => d.again(n), Coded::Picture(p, _) => { sent += 1; match d.push(p) { Out::New(..) => shown += 1, Out::Same => {} Out::Lost => panic!("picture {i} got lost") } if let Some(n) = d.calm { from.calm(n) } } }
             }
             woken += (sent > before) as u32;
             times[1] += t.elapsed();

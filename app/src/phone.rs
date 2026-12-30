@@ -4,19 +4,25 @@ use std::{cell::Cell, future::Future, pin::Pin, rc::Rc, sync::mpsc, time::{Durat
 
 use tokio::{io::AsyncWriteExt, sync::{mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel}, oneshot}, time::sleep_until};
 
-use crate::{bus::{self, Ask}, coded::Pictures, fake, link, photo::{Photo, Sent}, session, sound::Sound, typist::Hole, ui::T, whose::{Iphone, Player, Whose}, window::Bell};
+use crate::{bus::{self, Ask}, coded::Pictures, fake, link, pair::{self, Cable, Step}, photo::{Photo, Sent}, session, sound::Sound, typist::Hole, ui::T, whose::{Iphone, Player, Whose}, window::Bell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Why { NotFound, Unpaired, Stranger, Closed, Lost, Image, Engine, Other }
+pub enum Why { NotFound, Unpaired, Stranger, Closed, Lost, Image, NoImage, Mute, Refused, Engine, Other }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status { Stopped, Searching, Preparing, Held, Connecting, Waking, Ready, Returning, Asleep, Failed(Why) }
+pub enum Status {
+    Stopped,
+    /// The first meeting with an iPhone, or with `another` than the one there is, which can
+    /// still be kept.
+    Pairing { step: Step, another: bool },
+    Searching, Preparing, Held, Connecting, Waking, Ready, Returning, Asleep, Failed(Why),
+}
 
 impl Status {
     /// Its name on the bus, and why when it failed.
     pub fn words(self) -> (&'static str, &'static str) {
-        let name = match self { Self::Stopped => "stopped", Self::Searching => "searching", Self::Preparing => "preparing", Self::Held => "held", Self::Connecting => "connecting", Self::Waking => "waking", Self::Ready => "ready", Self::Returning => "returning", Self::Asleep => "asleep", Self::Failed(_) => "failed" };
-        let why = match self { Self::Failed(w) => match w { Why::NotFound => "notfound", Why::Unpaired => "unpaired", Why::Stranger => "stranger", Why::Closed => "closed", Why::Lost => "lost", Why::Image => "image", Why::Engine => "engine", Why::Other => "other" }, _ => "" };
+        let name = match self { Self::Stopped => "stopped", Self::Pairing { .. } => "pairing", Self::Searching => "searching", Self::Preparing => "preparing", Self::Held => "held", Self::Connecting => "connecting", Self::Waking => "waking", Self::Ready => "ready", Self::Returning => "returning", Self::Asleep => "asleep", Self::Failed(_) => "failed" };
+        let why = match self { Self::Failed(w) => match w { Why::NotFound => "notfound", Why::Unpaired => "unpaired", Why::Stranger => "stranger", Why::Closed => "closed", Why::Lost => "lost", Why::Image => "image", Why::NoImage => "noimage", Why::Mute => "mute", Why::Refused => "refused", Why::Engine => "engine", Why::Other => "other" }, _ => "" };
         (name, why)
     }
 }
@@ -60,6 +66,8 @@ impl std::fmt::Debug for Secret { fn fmt(&self, f: &mut std::fmt::Formatter) -> 
 #[derive(Debug)]
 pub enum Order {
     Start, Quit, Sleep(oneshot::Sender<()>),
+    /// Another iPhone in the place of this one.
+    Another,
     /// A click on the locked iPhone.
     Unlock, Save(Secret), Forget,
     /// The saved passcode, where iOS asks for it outside its lock screen.
@@ -169,7 +177,7 @@ struct Life {
 }
 
 /// Why a session ended, when it wasn't for the iPhone.
-enum End { Quit, Sleep(oneshot::Sender<()>) }
+enum End { Quit, Sleep(oneshot::Sender<()>), Another }
 
 /// How long a lost iPhone is waited for.
 const PATIENCE: Duration = Duration::from_secs(180);
@@ -179,7 +187,7 @@ impl Life {
     fn set_passcode(&mut self, p: Passcode) { if self.passcode != p { self.passcode = p; self.tell.say(News::Passcode(p)) } }
 
     async fn live(&mut self) {
-        let (mut go, mut lost, mut stumbles) = (false, None::<Instant>, 0);
+        let (mut go, mut lost, mut stumbles, mut another) = (false, None::<Instant>, 0, false);
         loop {
             // Nothing runs: it waits to be asked. An iPhone that wasn't there
             // may still show up, and is then taken at once.
@@ -188,8 +196,9 @@ impl Life {
                 tokio::select! {
                     o = self.orders.recv() => match o {
                         Some(Order::Start | Order::Unlock) => go = true,
+                        Some(Order::Another) => (go, another) = (true, true),
                         None => return,
-                        Some(Order::Quit) => self.over(),
+                        Some(Order::Quit) => { another = false; self.over() }
                         Some(Order::Sleep(done)) => { if self.status != Status::Stopped { self.set(Status::Asleep) } let _ = done.send(()); }
                         Some(o) => self.note(&o),
                     },
@@ -197,7 +206,7 @@ impl Life {
                 }
             }
             go = false;
-            let (why, end) = self.play(lost.is_some()).await;
+            let (why, end) = if another { (Err(Why::Unpaired), None) } else { self.play(lost.is_some()).await };
             if self.sound.playing() { self.sound.stop(); self.tell.say(News::Playing(false)) }
             self.whose.away();
             self.settle();
@@ -206,12 +215,23 @@ impl Life {
             match end {
                 Some(End::Quit) => { (lost, stumbles) = (None, 0); self.over(); continue }
                 Some(End::Sleep(done)) => { (lost, stumbles) = (None, 0); self.set(Status::Asleep); let _ = done.send(()); continue }
+                Some(End::Another) => { (lost, stumbles, another, go) = (None, 0, true, true); continue }
                 None => {}
             }
-            let why = why.err().unwrap_or(Why::Closed);
+            let mut why = why.err().unwrap_or(Why::Closed);
+            if why == Why::Unpaired && (!fake::wanted() || fake::Wire::new().is_some()) {
+                (lost, stumbles) = (None, 0);
+                match self.meet(another).await {
+                    // Kept, or given up: what there is opens.
+                    Ok(None) => { (another, go) = (false, true); continue }
+                    Ok(Some(End::Sleep(done))) => { self.set(Status::Asleep); let _ = done.send(()); continue }
+                    Ok(Some(_)) => { another = false; self.over(); continue }
+                    Err(w) => why = w,
+                }
+            }
             if self.status == Status::Ready { (lost, stumbles) = (None, 0) }
             if why == Why::Lost && lost.is_none() { lost = Some(Instant::now()) }
-            let away = lost.is_some_and(|l| l.elapsed() < PATIENCE) && !matches!(why, Why::Unpaired | Why::Image | Why::Engine | Why::Stranger);
+            let away = lost.is_some_and(|l| l.elapsed() < PATIENCE) && !matches!(why, Why::Unpaired | Why::Image | Why::NoImage | Why::Engine | Why::Stranger);
             // On an iPhone that was asleep, something may not be up yet: a start
             // that fails is made again before anybody hears of it.
             let stumbled = !away && self.status != Status::Ready && matches!(why, Why::Other | Why::Closed) && stumbles < 3;
@@ -228,6 +248,7 @@ impl Life {
                             Some(Order::Quit) => { (lost, stumbles, go) = (None, 0, false); self.over(); break }
                             Some(Order::Sleep(done)) => { (lost, stumbles, go) = (None, 0, false); self.set(Status::Asleep); let _ = done.send(()); break }
                             Some(Order::Start) => break,
+                            Some(Order::Another) => { (lost, stumbles, another) = (None, 0, true); break }
                             Some(o) => { self.loses(&o); self.note(&o) }
                         }
                     }
@@ -239,13 +260,39 @@ impl Life {
         }
     }
 
+    /// Meets an iPhone, over its cable. Ends with why it couldn't, or with what the user
+    /// wanted instead.
+    async fn meet(&mut self, another: bool) -> Result<Option<End>, Why> {
+        // With nothing to go back to, there is nothing to choose.
+        let another = another && link::is_paired();
+        let (say, mut steps) = unbounded_channel();
+        let mut met: Pin<Box<dyn Future<Output = Result<(), Why>>>> = Box::pin(async move { match fake::Wire::new() { Some(w) => greet(w, say).await, None => greet(pair::Usb::default(), say).await } });
+        loop {
+            tokio::select! {
+                biased;
+                Some(step) = steps.recv() => {
+                    self.set(Status::Pairing { step, another });
+                    // What was known of the one before says nothing of this one.
+                    if step == Step::Done { (self.unsure, self.opened) = (false, false); self.set_passcode(Passcode::Unknown) }
+                }
+                o = self.orders.recv() => match o {
+                    None | Some(Order::Quit) => return Ok(Some(End::Quit)),
+                    Some(Order::Sleep(done)) => return Ok(Some(End::Sleep(done))),
+                    Some(Order::Start) if another => return Ok(None),
+                    Some(o) => self.note(&o),
+                },
+                r = &mut met => return r.map(|_| None),
+            }
+        }
+    }
+
     /// The mirror is closed. It may be opened again before the program ends, with
     /// a window that is seen.
     fn over(&mut self) { (self.opened, self.watched) = (false, true); self.hole.set(Hole::None); self.set(Status::Stopped); self.tell.say(News::Gone) }
 
     /// It isn't there yet to hear it, or not any more. Only the rest of what is typed would be
     /// there once it is.
-    fn loses(&self, o: &Order) { if !matches!(self.status, Status::Stopped | Status::Asleep | Status::Failed(_)) && session::typed(o) { self.hole.set(Hole::open()) } }
+    fn loses(&self, o: &Order) { if !matches!(self.status, Status::Stopped | Status::Pairing { .. } | Status::Asleep | Status::Failed(_)) && session::typed(o) { self.hole.set(Hole::open()) } }
 
     /// Has the iPhone keep quiet, or not, as its sound is heard here or there.
     fn settle(&mut self) { if let Some(w) = self.whose.news() { self.tell.say(News::Here(self.whose.here)); let _ = self.quiet.send(w); } }
@@ -277,6 +324,7 @@ impl Life {
         let _ = to.send(Order::Watched(self.watched));
         let _ = to.send(Order::Call(self.call));
         self.dim(&to);
+        self.pictures.anew();
         let mut run: Pin<Box<dyn Future<Output = Result<(), Why>>>> = if fake::wanted() { Box::pin(fake::run(orders, say, self.pictures.clone())) } else { Box::pin(whatever(session::run(orders, say, self.pictures.clone(), self.opened, self.hole.clone(), self.fits.clone()))) };
         let (found, mut secrets) = unbounded_channel::<Option<Secret>>();
         let (kept, mut saved) = unbounded_channel::<bool>();
@@ -288,6 +336,8 @@ impl Life {
                 o = self.orders.recv() => match o {
                     None | Some(Order::Quit) => return (self.leave(&to, &mut run).await, Some(End::Quit)),
                     Some(Order::Sleep(done)) => return (self.leave(&to, &mut run).await, Some(End::Sleep(done))),
+                    // Seen at once, while the iPhone gets its light and its lock back.
+                    Some(Order::Another) => { self.tell.say(News::Status(Status::Pairing { step: Step::Cable, another: true })); return (self.leave(&to, &mut run).await, Some(End::Another)) }
                     Some(Order::Start) => {}
                     Some(Order::Save(s)) => { let kept = kept.clone(); tokio::task::spawn_local(async move { let _ = kept.send(store(s).await); }); }
                     Some(Order::Forget) => { tokio::task::spawn_local(async { tool(&["clear"], None).await; }); self.set_passcode(Passcode::No) }
@@ -397,6 +447,17 @@ impl Life {
         self.applied = Some(self.light);
         let _ = to.send(Order::Light(self.light));
     }
+}
+
+/// What there was is only replaced once the new one has worked.
+async fn greet(mut c: impl Cable, say: UnboundedSender<Step>) -> Result<(), Why> {
+    let met = pair::meet(&mut c, |s| { let _ = say.send(s); }).await?;
+    // The passcode was the other one's.
+    if pair::store(&met).map_err(|e| { eprintln!("omaphone: {e}"); Why::Other })? { tool(&["clear"], None).await; }
+    let _ = say.send(Step::Done);
+    // Long enough to be read.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    Ok(())
 }
 
 /// The passcode the keyring has, if any.

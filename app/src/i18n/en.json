@@ -87,5 +87,18 @@
   "Your iPhone didn't confirm it. Check in Messages before sending it again.": "Your iPhone didn't confirm it. Check in Messages before sending it again.",
   "Your iPhone doesn't share them. On it: Settings › Bluetooth › ⓘ next to this computer.": "Your iPhone doesn't share them. On it: Settings › Bluetooth › ⓘ next to this computer.",
   "iPhone passcode": "iPhone passcode",
-  "lowest": "lowest"
+  "lowest": "lowest",
+  "Plug your iPhone in with its cable.\nOnly this once.": "Plug your iPhone in with its cable.\nOnly this once.",
+  "Unlock it, then tap “Trust”.": "Unlock it, then tap “Trust”.",
+  "Nothing shows up? Unplug it, plug it in again, then tap “Trust”.": "Nothing shows up? Unplug it, plug it in again, then tap “Trust”.",
+  "Unlock your iPhone.": "Unlock your iPhone.",
+  "On your iPhone:\nSettings › Privacy & Security › Developer Mode, at the very bottom.\nIt will restart.": "On your iPhone:\nSettings › Privacy & Security › Developer Mode, at the very bottom.\nIt will restart.",
+  "Your iPhone restarts.\nLeave the cable in.": "Your iPhone restarts.\nLeave the cable in.",
+  "Unlock it, then tap “Turn On”.": "Unlock it, then tap “Turn On”.",
+  "Pairing…": "Pairing…",
+  "Done.\nYou can unplug it.": "Done.\nYou can unplug it.",
+  "Pair another iPhone": "Pair another iPhone",
+  "The developer image for iOS is missing from ~/.local/share/omaphone/ddi.": "The developer image for iOS is missing from ~/.local/share/omaphone/ddi.",
+  "Your iPhone is plugged in, but nothing here speaks with it over the cable. The package usbmuxd is needed.": "Your iPhone is plugged in, but nothing here speaks with it over the cable. The package usbmuxd is needed.",
+  "Your iPhone refuses to be paired. Unlock it, plug it in again, and try again.": "Your iPhone refuses to be paired. Unlock it, plug it in again, and try again."
 }

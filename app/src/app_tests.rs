@@ -3,7 +3,7 @@
 use std::{fs, time::Duration};
 
 use super::*;
-use crate::bench::{read, set};
+use crate::{bench::{read, set}, phone::Why};
 
 impl App<'_> {
     /// What only touched the parts that changed must look as if all of it had
@@ -1085,6 +1085,97 @@ fn arrival() {
     b.app.send(Order::Quit);
     b.until("the end", |a| a.status == Status::Stopped);
     assert!(asked.elapsed() < Duration::from_millis(300), "{:?}", asked.elapsed());
+}
+
+/// The first iPhone of this computer: what to do shows in the window, one thing after the
+/// other, and then the mirror opens.
+#[test]
+#[ignore]
+fn first_meeting() {
+    use crate::pair::Step;
+    set("FAKE_CABLE", "nobody 2,wary 1,off 1,refuses,on 3");
+    let mut b = Bench::new(&format!("error unpaired,exit|{READY}"));
+    let at = |step| move |a: &App| a.status == Status::Pairing { step, another: false };
+    b.until("the cable", at(Step::Cable));
+    b.run(1300);
+    b.shot("pair-1-cable");
+    // It waits for a hand, and costs nothing meanwhile.
+    b.app.dirty = false;
+    b.run(200);
+    assert!(!b.app.dirty && !b.app.arrival.moving(Instant::now()));
+    // Nothing to go back to, so there is nothing to click.
+    assert!(b.app.arrival.button().w <= 0.0);
+    for step in [Step::Trust, Step::Switch, Step::Pairs, Step::Unlock, Step::Done] { b.until("the next", at(step)) }
+    let kept = |name: &str| fs::read_to_string(b.home.join(".local/share/omaphone").join(name)).unwrap();
+    assert_eq!([kept("pairing.plist"), kept("phone")], ["new", "other"]);
+    assert_eq!(fs::read(b.home.join(".local/share/omaphone/phone.key")).unwrap(), [7; 32]);
+    b.until("open", |a| a.open);
+    // How each of them looks, in the user's language.
+    fs::create_dir_all(b.home.join(".config/omarchy")).unwrap();
+    fs::write(b.home.join(".config/omarchy/language"), "fr\n").unwrap();
+    b.until("French", |a| a.words.language == "fr");
+    for (i, step) in [Step::Cable, Step::Trust, Step::Replug, Step::Unlock, Step::Switch, Step::Restarts, Step::Confirm, Step::Pairs, Step::Done].into_iter().enumerate() {
+        b.app.hear(News::Status(Status::Pairing { step, another: i == 0 }));
+        b.run(1100);
+        b.shot(&format!("fr-pair-{i}"));
+    }
+    for (name, why) in [("noimage", Why::NoImage), ("mute", Why::Mute), ("refused", Why::Refused)] { b.app.hear(News::Status(Status::Failed(why))); b.run(500); b.shot(&format!("fr-pair-{name}")) }
+}
+
+/// Another iPhone than the one there is, which stays until the other has taken its place.
+#[test]
+#[ignore]
+fn another_iphone() {
+    use crate::pair::Step;
+    let home = crate::bench::home().join(".local/share/omaphone");
+    fs::create_dir_all(&home).unwrap();
+    for (name, text) in [("pairing.plist", "old"), ("phone", "one"), ("last", "there")] { fs::write(home.join(name), text).unwrap() }
+    fs::write(crate::bench::home().join("secret"), "1234").unwrap();
+    let kept = |name: &str| fs::read_to_string(home.join(name)).unwrap_or_default();
+    let clicks = |b: &mut Bench| {
+        b.app.event(Event::Key { code: 59, sign: 0xFFBE, down: true });
+        b.run(400);
+        b.shot("settings-another");
+        let r = b.app.sheet.whereis("other").unwrap();
+        b.click((r.x + 30.0, r.y + r.h / 2.0));
+        b.until("the cable", |a| a.status == Status::Pairing { step: Step::Cable, another: true });
+        assert!(!b.app.open && !b.app.sheet.shown);
+        b.run(1100);
+    };
+    set("FAKE_CABLE", "nobody");
+    let mut b = Bench::new(READY);
+    b.opened();
+    clicks(&mut b);
+    assert!(b.all_orders().contains(&"quit".to_owned()), "the one there was isn't let go of");
+    b.shot("another-cable");
+    // Never mind: the one there was opens again.
+    let r = b.app.arrival.button();
+    b.click(r.middle());
+    b.opened();
+    assert_eq!([kept("pairing.plist"), kept("phone"), kept("last")], ["old", "one", "there"]);
+    // It can't be done: said so, and nothing is lost. Tried again, it is the same thing again.
+    set("FAKE_CABLE", "noimage,on");
+    b.app.event(Event::Key { code: 59, sign: 0xFFBE, down: true });
+    b.run(400);
+    let r = b.app.sheet.whereis("other").unwrap();
+    b.click((r.x + 30.0, r.y + r.h / 2.0));
+    b.until("the failure", |a| a.status == Status::Failed(Why::NoImage));
+    assert_eq!(kept("pairing.plist"), "old");
+    b.run(300);
+    set("FAKE_CABLE", "wary 1,on");
+    let r = b.app.arrival.button();
+    b.click(r.middle());
+    b.until("trust", |a| a.status == Status::Pairing { step: Step::Trust, another: true });
+    b.until("the end", |a| a.status == Status::Pairing { step: Step::Done, another: true });
+    assert_eq!([kept("pairing.plist"), kept("pairing.before"), kept("phone"), kept("last")], ["new", "old", "other", ""]);
+    // The passcode was the other one's.
+    assert!(!b.home.join("secret").exists() || kept("../../../secret").is_empty());
+    b.opened();
+    // Closed while it waits, and opened again: what there is comes back.
+    set("FAKE_CABLE", "nobody");
+    clicks(&mut b);
+    let mut b = b.again();
+    b.opened();
 }
 
 #[test]

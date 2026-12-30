@@ -87,5 +87,18 @@
   "Your iPhone didn't confirm it. Check in Messages before sending it again.": "Ton iPhone n’a pas confirmé l’envoi. Vérifie dans Messages avant de renvoyer.",
   "Your iPhone doesn't share them. On it: Settings › Bluetooth › ⓘ next to this computer.": "Ton iPhone ne les partage pas. Sur lui : Réglages › Bluetooth › ⓘ à côté de cet ordinateur.",
   "iPhone passcode": "Code de l’iPhone",
-  "lowest": "au minimum"
+  "lowest": "au minimum",
+  "Plug your iPhone in with its cable.\nOnly this once.": "Branche ton iPhone avec son câble.\nUne seule fois.",
+  "Unlock it, then tap “Trust”.": "Déverrouille-le, puis touche « Se fier ».",
+  "Nothing shows up? Unplug it, plug it in again, then tap “Trust”.": "Rien ne s’affiche ? Débranche-le, rebranche-le, puis touche « Se fier ».",
+  "Unlock your iPhone.": "Déverrouille ton iPhone.",
+  "On your iPhone:\nSettings › Privacy & Security › Developer Mode, at the very bottom.\nIt will restart.": "Sur ton iPhone :\nRéglages › Confidentialité et sécurité › Mode développeur, tout en bas.\nIl va redémarrer.",
+  "Your iPhone restarts.\nLeave the cable in.": "Ton iPhone redémarre.\nLaisse le câble branché.",
+  "Unlock it, then tap “Turn On”.": "Déverrouille-le, puis touche « Activer ».",
+  "Pairing…": "Jumelage…",
+  "Done.\nYou can unplug it.": "C’est fait.\nTu peux débrancher.",
+  "Pair another iPhone": "Relier un autre iPhone",
+  "The developer image for iOS is missing from ~/.local/share/omaphone/ddi.": "Il manque l’image de développement d’iOS dans ~/.local/share/omaphone/ddi.",
+  "Your iPhone is plugged in, but nothing here speaks with it over the cable. The package usbmuxd is needed.": "Ton iPhone est branché, mais rien ici ne lui parle par le câble. Il faut le paquet usbmuxd.",
+  "Your iPhone refuses to be paired. Unlock it, plug it in again, and try again.": "Ton iPhone refuse le jumelage. Déverrouille-le, rebranche-le, et réessaie."
 }
