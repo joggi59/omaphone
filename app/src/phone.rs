@@ -1,10 +1,10 @@
 //! The iPhone as the window sees it: what is asked of it, what comes back, and
 //! what is done without being asked. It lives on a thread of its own.
-use std::{cell::Cell, future::Future, pin::Pin, rc::Rc, sync::mpsc, time::{Duration, Instant}};
+use std::{cell::Cell, future::Future, path::PathBuf, pin::Pin, rc::Rc, sync::mpsc, time::{Duration, Instant}};
 
 use tokio::{io::AsyncWriteExt, sync::{mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel}, oneshot}, time::sleep_until};
 
-use crate::{bus::{self, Ask}, coded::Pictures, fake, link, pair::{self, Cable, Step}, photo::{Photo, Sent}, session, sound::Sound, typist::Hole, ui::T, whose::{Iphone, Player, Whose}, window::Bell};
+use crate::{bus::{self, Ask}, coded::Pictures, fake, files::Parcel, link, pair::{self, Cable, Step}, photo::{Photo, Sent}, session, sound::Sound, typist::Hole, ui::T, whose::{Iphone, Player, Whose}, window::Bell};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Why { NotFound, Unpaired, Stranger, Closed, Lost, Image, NoImage, Mute, Refused, Engine, Other }
@@ -88,6 +88,8 @@ pub enum Order {
     Player(Player),
     /// For the iPhone's photos.
     Photos(Vec<Photo>, oneshot::Sender<Sent>),
+    /// Files of this computer, wherever each belongs; and no more of them.
+    Send(Vec<PathBuf>), Enough,
     // Between the two halves of this side.
     Wake, Passcode(Secret), Answer(Secret),
 }
@@ -107,10 +109,14 @@ pub enum News {
     Copied(Copied),
     /// A few words for the user.
     Say(&'static str),
+    /// What becomes of the files that were sent.
+    Parcel(Parcel),
     /// Everything was given back: the program can end.
     Gone,
     /// Whether the picture on show is what the iPhone shows now.
     Live(bool),
+    /// The slider of its light is at the top of its screen until then.
+    Top(Instant),
     // The desktop's part.
     Asked(Ask), Cards(Cards), Rounding(f32),
     /// Told by the desktop, and over when the session sees that it is.

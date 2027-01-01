@@ -23,7 +23,7 @@ impl Sent {
 }
 
 /// By what it holds, whatever its name says.
-fn kind(b: &[u8]) -> Option<&'static str> {
+pub fn kind(b: &[u8]) -> Option<&'static str> {
     Some(match b {
         [0x89, b'P', b'N', b'G', ..] => UTI_PNG,
         [0xff, 0xd8, 0xff, ..] => UTI_JPEG,
@@ -35,7 +35,7 @@ fn kind(b: &[u8]) -> Option<&'static str> {
 }
 
 /// In one go: all of it is held in memory, here and there.
-const MOST: u64 = 100 << 20;
+pub const MOST: u64 = 100 << 20;
 
 /// What the iPhone takes of these files: all of them, or none.
 pub fn read(files: &[String]) -> Result<Vec<Photo>, &'static str> {

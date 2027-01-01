@@ -221,6 +221,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
+dependencies = [
+ "num-traits",
+ "serde",
+]
+
+[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -679,6 +689,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "chacha20poly1305",
+ "chrono",
  "ed25519-dalek",
  "flate2",
  "futures",

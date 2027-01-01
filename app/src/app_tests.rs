@@ -98,7 +98,7 @@ fn controls() {
     let mut b = Bench::new(READY);
     b.opened();
     // Each one asks what it says.
-    for (a, order) in [(Action::Lock, "b lock"), (Action::Home, "b home"), (Action::Center, "open notifications"), (Action::Turn, "turn left")] {
+    for (a, order) in [(Action::Lock, "b lock"), (Action::Home, "b home"), (Action::Apps, "open apps"), (Action::Center, "open notifications"), (Action::Turn, "turn left")] {
         let at = b.control(a);
         b.click(at);
         assert_eq!(b.orders(), [order], "{a:?}");
@@ -109,6 +109,17 @@ fn controls() {
         b.app.resting = false;
         b.run(500);
     }
+    // The same from the keyboard, by where the keys are: a French one writes & é " ' there.
+    let ctrl = |on| Event::Mods(Mods { ctrl: on, ..Default::default() });
+    for (code, sign, order) in [(2, 0x26, "b home"), (3, 0xE9, "open apps"), (4, 0x22, "chord 227 44"), (5, 0x27, "open control")] {
+        b.app.event(ctrl(true));
+        b.key(code, sign);
+        b.app.event(ctrl(false));
+        assert_eq!(b.orders(), [order], "{code}");
+    }
+    // Without Ctrl, they are written as ever.
+    b.key(3, 0xE9);
+    assert_eq!(b.orders(), ["k 31 1", "k 31 0"]);
     // Pressed on one and let go on another, nothing happens.
     let (from, to) = (b.control(Action::Lock), b.control(Action::Home));
     b.go(from.0, from.1); b.down(); b.go(to.0, to.1); b.up();
@@ -178,6 +189,159 @@ fn controls() {
     let at = b.control(Action::Close);
     b.click(at);
     assert!(b.app.closed);
+}
+
+/// On a small iPhone its buttons stay apart, and there is something left to hold the window by.
+#[test]
+#[ignore]
+fn narrow_controls() {
+    let mut b = Bench::new("screen 750 1334,unlocked,state ready,picture");
+    b.opened();
+    b.control(Action::Home);
+    b.run(300);
+    let all = [Action::Close, Action::Lock, Action::Home, Action::Apps, Action::Turn, Action::Bell, Action::Center, Action::Mute, Action::Settings].map(|a| b.app.island.whereis(a, &b.app.view()).0);
+    let gaps: Vec<f32> = all.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.iter().all(|g| *g > 24.0) && gaps[4] > gaps[0] * 1.5, "{gaps:?}");
+    b.shot("narrow_controls");
+}
+
+/// The slider of the iPhone's light is in none of the window's pictures. And the top isn't held back from what it is about.
+#[test]
+#[ignore]
+fn bubbles() {
+    let mut b = Bench::new("screen 1320 2868,unlocked,top 1.2,state ready,picture bubble,cue,picture plain,cue,top 1,picture bubble,cue,picture busy,cue,picture later,cue,top 1,picture bubble,cue,picture other,cue,picture plain,cue,top 0.6,picture bubble,cue,picture plain,cue,top 1,picture bubble");
+    let cue = |b: &mut Bench, ms: u64| { use std::io::Write; fs::File::options().create(true).append(true).open(b.home.join("orders.cue")).unwrap().write_all(b"x").unwrap(); b.run(ms) };
+    let reds = |b: &mut Bench| std::mem::take(b.app.reds.as_mut().unwrap());
+    // What lies in the lower half, as it is drawn: yellow or white.
+    let dot = |b: &mut Bench| { b.app.everything = true; b.app.dirty = true; b.app.shot = Some(b.home.join("dot.pam")); b.until("a look", |a| a.shot.is_none()); let [x, y, w, h] = b.app.stage.out(b.app.stage.picture); let all = fs::read(b.home.join("dot.pam")).unwrap(); let wide = b.app.stage.window.0; let at = all.len() - (wide * b.app.stage.window.1 * 4) as usize + (((y + h * 2060 / 2868) * wide + x + w / 2) * 4) as usize; if all[at + 2] < 90 { "yellow" } else { "white" } };
+    b.app.reds = Some(Vec::new());
+    // The iPhone is ready behind the screen of the arrival, which stays until the slider has left.
+    let began = Instant::now();
+    b.until("the picture", |a| a.picture && a.status == Status::Ready);
+    b.run(700);
+    assert!(!b.app.open, "it shows before the slider is gone");
+    cue(&mut b, 0);
+    b.opened();
+    assert!((1000..2600).contains(&began.elapsed().as_millis()), "{:?}", began.elapsed());
+    let r = reds(&mut b);
+    assert!(r.len() > 5 && r.iter().all(|n| *n == 0), "{r:?}");
+
+    // The light goes down again: the slider never shows, and all that lies below goes on.
+    b.app.proves = true;
+    cue(&mut b, 300);
+    assert!(b.app.lid.on());
+    assert_eq!(dot(&mut b), "white");
+    cue(&mut b, 100);
+    assert_eq!(dot(&mut b), "yellow");
+    cue(&mut b, 100);
+    b.until("the lid is lifted", |a| !a.lid.on());
+    b.run(60);
+    let r = reds(&mut b);
+    assert!(r.len() > 3 && r.iter().all(|n| *n == 0), "{r:?}");
+
+    // Another app opens meanwhile: it shows as it is, all of it.
+    cue(&mut b, 200);
+    assert!(b.app.lid.on() && reds(&mut b).iter().all(|n| *n == 0));
+    cue(&mut b, 100);
+    assert!(!b.app.lid.on() && *reds(&mut b).last().unwrap() > 1000);
+    cue(&mut b, 1000);
+
+    // One that stays longer than it should isn't hidden for ever.
+    reds(&mut b);
+    cue(&mut b, 400);
+    assert!(reds(&mut b).iter().all(|n| *n == 0));
+    b.run(400);
+    assert!(!b.app.lid.on() && *reds(&mut b).last().unwrap() > 1000);
+    cue(&mut b, 200);
+
+    // A finger goes there: it has to see what it touches.
+    cue(&mut b, 200);
+    assert!(b.app.lid.on());
+    let (x, y) = (b.middle().0, b.app.phone.y + b.app.phone.h * 0.1);
+    b.click((x, y));
+    // The fake iPhone reads what it is asked once all of its pictures are out.
+    assert!(!b.app.lid.on() && b.orders().iter().any(|o| o.starts_with("c ")));
+    let wrong: Vec<_> = b.app.proved.iter().filter(|p| p.0 > 0).collect();
+    assert!(b.app.proved.len() > 5 && wrong.is_empty(), "{wrong:?}");
+}
+
+/// What is dropped on the window, from the card that shows while it is held there to what
+/// became of it.
+#[test]
+#[ignore]
+fn dropped() {
+    let home = crate::bench::home();
+    let (here, there) = (home.join("here"), home.join("there"));
+    for d in [&here, &there] { fs::create_dir_all(d).unwrap() }
+    set("FAKE_FILES", &there);
+    set("FAKE_FILES_HOW", "slow 0.04");
+    let mut b = Bench::new("screen 1320 2868,locks,pause 0.4,unlocked,state ready,picture");
+    let file = |name: &str, holds: &[u8]| { let p = here.join(name); fs::write(&p, holds).unwrap(); p };
+    let big: Vec<u8> = (0..4_000_000u32).map(|i| (i / 7) as u8).collect();
+    let (a, c, photo) = (file("Contrat signé.pdf", &big), file("notes.txt", b"some"), file("une photo.jpg", b"\xff\xd8\xff one"));
+    use files::Parcel as P;
+    let ends = |a: &App| matches!(a.parcel.said(), Some(P::There { .. } | P::Not(_)));
+    // Before the iPhone is there, it is kept for it.
+    b.app.dropped(vec![c.clone()]);
+    assert!(b.app.parcel.said() == Some(&P::Later) && b.app.w.way.drag.takes);
+    b.opened();
+    b.until("the first one", ends);
+    assert_eq!(fs::read(there.join("notes.txt")).unwrap(), b"some");
+    b.until("nothing more to say", |a| a.parcel.said().is_none());
+
+    // Held over it: the card, on a darker iPhone. Away again, none of it is left.
+    b.app.event(Event::Over(true));
+    b.run(300);
+    assert!(b.app.paint.dim > 0.5);
+    b.shot("drop-over");
+    b.app.event(Event::Over(false));
+    b.run(300);
+    assert_eq!(b.app.paint.dim, 0.0);
+
+    // All of them, each where it belongs. The iPhone stays within reach meanwhile.
+    b.app.proves = true;
+    b.app.dropped(vec![a.clone(), photo.clone()]);
+    b.until("half of it", |a| matches!(a.parcel.said(), Some(P::Goes(p)) if *p > 0.4));
+    b.app.proves = false;
+    b.shot("drop-goes");
+    b.orders();
+    b.click(b.middle());
+    b.until("its end", ends);
+    assert_eq!(b.app.parcel.said(), Some(&P::There { photos: 1, files: 1, folder: "Chrome".into() }));
+    let o = b.orders();
+    assert!(o[0].starts_with("c 0.50") && o.last().unwrap() == "photos public.jpeg:7", "{o:?}");
+    assert!(fs::read(there.join("Contrat signé.pdf")).unwrap() == big);
+    b.run(250);
+    b.shot("drop-there");
+    let wrong: Vec<_> = b.app.proved.iter().filter(|p| p.0 > 0).collect();
+    assert!(!b.app.proved.is_empty() && wrong.is_empty(), "{wrong:?}");
+
+    // Its cross stops it.
+    b.app.dropped(vec![a.clone()]);
+    b.until("some of it", |a| matches!(a.parcel.said(), Some(P::Goes(p)) if *p > 0.2));
+    let cross = b.app.parcel.cross().middle();
+    b.click(cross);
+    b.until("its end", ends);
+    assert!(matches!(b.app.parcel.said(), Some(P::Not(w)) if w.starts_with("Stopped")), "{:?}", b.app.parcel.said());
+    assert_eq!(b.orders(), ["enough"], "no finger went to the iPhone");
+    b.run(250);
+    b.shot("drop-not");
+
+    // Nothing of this computer; then a locked iPhone, which takes files as it is, and photos once it is open.
+    b.app.dropped(vec![]);
+    assert!(matches!(b.app.parcel.said(), Some(P::Not(w)) if w.starts_with("Only files")));
+    let at = b.control(Action::Lock);
+    b.click(at);
+    b.until("locked", |a| a.locked);
+    b.orders();
+    b.app.dropped(vec![c, photo]);
+    b.until("the photo waits", |a| a.parcel.said() == Some(&P::Waits));
+    b.run(300);
+    b.shot("drop-waits");
+    assert!(there.join("notes (2).txt").exists() && b.orders().is_empty());
+    // The iPhone leaves with it: that is said, and nothing more is taken.
+    b.app.hear(News::Status(Status::Returning));
+    assert!(b.app.parcel.said() == Some(&P::Not(files::LOST)) && !b.app.w.way.drag.takes);
 }
 
 #[test]
@@ -743,7 +907,7 @@ fn locked_by_itself() {
     // Its own button, which the window knows nothing of.
     b.app.send(Order::Press(Button::Lock));
     b.until("locked", |a| a.locked && !a.open);
-    assert_eq!(says(&b), "Locked. Click to open it.");
+    assert_eq!(says(&b), "Paused: your iPhone is locked.");
     // Nothing turns meanwhile, which would never end.
     b.run(900);
     assert!(!b.app.arrival.moving(Instant::now()));
@@ -755,9 +919,19 @@ fn locked_by_itself() {
     assert_eq!((b.app.locked, says(&b)), (true, "Opening your iPhone…"));
     b.until("open again", |a| a.open);
     assert_eq!(b.all_orders()[..2], ["w", "p 1234"]);
+    // Its button does the same, and the iPhone isn't looked for all over again.
+    b.app.send(Order::Press(Button::Lock));
+    b.until("locked again", |a| a.locked && !a.open);
+    b.run(600);
+    b.all_orders();
+    let r = b.app.arrival.button();
+    b.click(r.middle());
+    assert_eq!((b.app.resting, says(&b)), (false, "Opening your iPhone…"));
+    b.until("open once more", |a| a.open);
+    assert_eq!(b.all_orders()[..2], ["w", "p 1234"]);
     // Put down once more, then used by hand: no click is needed.
     b.app.hear(News::Locked(true));
-    assert_eq!((b.app.open, says(&b)), (false, "Locked. Click to open it."));
+    assert_eq!((b.app.open, says(&b)), (false, "Paused: your iPhone is locked."));
     b.app.hear(News::Locked(false));
     b.until("open by hand", |a| a.open);
 }

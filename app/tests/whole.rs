@@ -2,8 +2,8 @@
 //! what the program asks it. Run by tests/whole.sh, in an invisible desktop of its own.
 use std::{fs, io::Write, os::fd::AsFd, path::PathBuf, process::{Child, Command}, thread::sleep, time::{Duration, Instant}};
 
-use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, globals::{GlobalList, GlobalListContents, registry_queue_init}, protocol::{wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_keyboard::KeymapFormat, wl_output::WlOutput, wl_pointer::{Axis, AxisSource, ButtonState}, wl_registry, wl_seat, wl_surface::WlSurface}};
-use wayland_protocols::{ext::session_lock::v1::client::{ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1}, ext_session_lock_v1::ExtSessionLockV1}, wp::{single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1, viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter}}};
+use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, globals::{GlobalList, GlobalListContents, registry_queue_init}, protocol::{wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_data_device::{self, WlDataDevice}, wl_data_device_manager::{DndAction, WlDataDeviceManager}, wl_data_offer::WlDataOffer, wl_data_source::{self, WlDataSource}, wl_keyboard::KeymapFormat, wl_output::WlOutput, wl_pointer::{self, Axis, AxisSource, ButtonState, WlPointer}, wl_registry, wl_seat, wl_surface::WlSurface}};
+use wayland_protocols::{xdg::shell::client::{xdg_surface::{self, XdgSurface}, xdg_toplevel::XdgToplevel, xdg_wm_base::{self, XdgWmBase}}, ext::session_lock::v1::client::{ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1}, ext_session_lock_v1::ExtSessionLockV1}, wp::{single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1, viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter}}};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1};
 use wayland_protocols_wlr::virtual_pointer::v1::client::{zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1};
 
@@ -240,6 +240,132 @@ impl Notes {
     }
 }
 
+/// Another program's window, from which something can be dragged: what it offers, and what it was told.
+struct Source { offers: &'static str, holds: Vec<u8>, told: std::sync::mpsc::Sender<&'static str>, surface: WlSurface, dot: WlBuffer, view: WpViewport, manager: WlDataDeviceManager, device: WlDataDevice }
+delegate_noop!(Source: ignore WlCompositor);
+delegate_noop!(Source: ignore WlSurface);
+delegate_noop!(Source: ignore WlBuffer);
+delegate_noop!(Source: ignore wl_seat::WlSeat);
+delegate_noop!(Source: ignore WpViewporter);
+delegate_noop!(Source: ignore WpViewport);
+delegate_noop!(Source: ignore WpSinglePixelBufferManagerV1);
+delegate_noop!(Source: ignore WlDataDeviceManager);
+delegate_noop!(Source: ignore WlDataOffer);
+delegate_noop!(Source: ignore XdgToplevel);
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Source { fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {} }
+impl Dispatch<XdgWmBase, ()> for Source { fn event(_: &mut Self, b: &XdgWmBase, e: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) { if let xdg_wm_base::Event::Ping { serial } = e { b.pong(serial) } } }
+impl Dispatch<XdgSurface, ()> for Source { fn event(s: &mut Self, x: &XdgSurface, e: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) { if let xdg_surface::Event::Configure { serial } = e { x.ack_configure(serial); s.surface.attach(Some(&s.dot), 0, 0); s.view.set_destination(400, 400); s.surface.damage(0, 0, 400, 400); s.surface.commit() } } }
+impl Dispatch<WlDataDevice, ()> for Source {
+    fn event(_: &mut Self, _: &WlDataDevice, _: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    wayland_client::event_created_child!(Source, WlDataDevice, [wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, ())]);
+}
+impl Dispatch<WlPointer, ()> for Source {
+    fn event(s: &mut Self, _: &WlPointer, e: wl_pointer::Event, _: &(), _: &Connection, q: &QueueHandle<Self>) {
+        let wl_pointer::Event::Button { serial, state: wayland_client::WEnum::Value(ButtonState::Pressed), .. } = e else { return };
+        let d = s.manager.create_data_source(q, ());
+        d.offer(s.offers.into());
+        d.set_actions(DndAction::Copy | DndAction::Move);
+        s.device.start_drag(Some(&d), &s.surface, None, serial);
+    }
+}
+impl Dispatch<WlDataSource, ()> for Source {
+    fn event(s: &mut Self, d: &WlDataSource, e: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        use wl_data_source::Event as E;
+        let _ = s.told.send(match e {
+            E::Send { fd, .. } => { fs::File::from(fd).write_all(&s.holds).unwrap(); "read" }
+            E::DndFinished => { d.destroy(); "finished" }
+            E::Cancelled => { d.destroy(); "cancelled" }
+            _ => return,
+        });
+    }
+}
+/// It stays until the end.
+fn source(offers: &'static str, holds: Vec<u8>) -> std::sync::mpsc::Receiver<&'static str> {
+    let (told, hears) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let c = Connection::connect_to_env().unwrap();
+        let (g, mut queue) = registry_queue_init::<Source>(&c).unwrap();
+        let q = queue.handle();
+        let seat: wl_seat::WlSeat = g.bind(&q, 1..=5, ()).unwrap();
+        let surface = g.bind::<WlCompositor, _, _>(&q, 1..=6, ()).unwrap().create_surface(&q, ());
+        let manager: WlDataDeviceManager = g.bind(&q, 3..=3, ()).unwrap();
+        let shell: XdgWmBase = g.bind(&q, 1..=2, ()).unwrap();
+        let top = shell.get_xdg_surface(&surface, &q, ()).get_toplevel(&q, ());
+        top.set_app_id(format!("source-{}", offers.replace('/', "-")));
+        seat.get_pointer(&q, ());
+        let mut s = Source { offers, holds, told, dot: g.bind::<WpSinglePixelBufferManagerV1, _, _>(&q, 1..=1, ()).unwrap().create_u32_rgba_buffer(u32::MAX / 2, 0, u32::MAX / 2, u32::MAX, &q, ()), view: g.bind::<WpViewporter, _, _>(&q, 1..=1, ()).unwrap().get_viewport(&surface, &q, ()), device: manager.get_data_device(&seat, &q, ()), manager, surface: surface.clone() };
+        surface.commit();
+        while queue.blocking_dispatch(&mut s).is_ok() {}
+    });
+    hears
+}
+
+/// From another window, by hand: as from a file manager.
+#[test]
+#[ignore]
+fn dropped_from_elsewhere() {
+    let (here, there) = (home().join("here"), home().join("there"));
+    for d in [&here, &there] { fs::create_dir_all(d).unwrap() }
+    unsafe { std::env::set_var("FAKE_FILES", &there) }
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i / 5) as u8).collect();
+    fs::write(here.join("Été 100%.pdf"), &big).unwrap();
+    fs::write(here.join("vue.png"), b"\x89PNG one").unwrap();
+    let list = format!("file://{0}/%C3%89t%C3%A9%20100%25.pdf\r\nfile://{0}/vue.png\r\n", here.display());
+    let (files, words) = (source("text/uri-list", list.into_bytes()), source("text/plain", b"words".into()));
+    let mut hands = Hands::new();
+    hands.go(5.0, 900.0);
+    let mut p = Phone::open(&[]);
+    let [x, y, w, h] = p.at();
+    let over = (x + w / 2.0, y + h / 2.0);
+    // Beside the iPhone, where that window can be reached.
+    let from = |class: &str| { let [a, b, c, d] = until("a source", 3000, || windows(class).first().copied()); let at = [(a + 20.0, b + d / 2.0), (a + c - 20.0, b + d / 2.0), (a + 20.0, b + d - 20.0), (a + c - 20.0, b + d - 20.0)]; at.into_iter().find(|s| s.0 < x - 10.0 || s.0 > x + w + 10.0).expect("a free side") };
+    let drag = |hands: &mut Hands, class: &str, to: (f64, f64)| {
+        let at = from(class);
+        hands.go(at.0, at.1); hands.pause(60); hands.button(true); hands.pause(60);
+        for i in 1..=12 { let k = i as f64 / 12.0; hands.go(at.0 + (to.0 - at.0) * k, at.1 + (to.1 - at.1) * k) }
+        hands.pause(350);
+    };
+    let says = |r: &std::sync::mpsc::Receiver<&'static str>| r.recv_timeout(Duration::from_secs(3)).unwrap_or("nothing");
+    let middle = [over.0 - 60.0, over.1 - 40.0, 120.0, 80.0];
+    let has = || { let mut n: Vec<String> = fs::read_dir(&there).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect(); n.sort(); n };
+
+    // Over it and away again: nothing is left of it.
+    let bare = look(middle);
+    drag(&mut hands, "source-text-uri-list", over);
+    let card = look(middle);
+    assert!(differs(&bare, &card, None) > 50, "no card shows");
+    let away = from("source-text-uri-list");
+    hands.go(away.0, away.1);
+    hands.pause(350);
+    assert!(differs(&card, &look(middle), None) > 50, "the card stays");
+    hands.button(false);
+    hands.pause(200);
+    let _ = files.try_iter().count();
+
+    // Let go there, each of them gets where it belongs, and whoever gave them is told.
+    drag(&mut hands, "source-text-uri-list", over);
+    hands.button(false);
+    assert_eq!([says(&files), says(&files)], ["read", "finished"]);
+    until("the file", 3000, || (has() == ["Été 100%.pdf"]).then_some(()));
+    assert!(fs::read(there.join("Été 100%.pdf")).unwrap() == big);
+    assert_eq!(p.orders(), ["photos public.png:8"]);
+
+    // What isn't a file shows no card, and isn't read.
+    until("the picture as it was", 6000, || (differs(&bare, &look(middle), None) < 50).then_some(()));
+    drag(&mut hands, "source-text-plain", over);
+    assert!(differs(&card, &look(middle), None) > 50, "a card for a text");
+    hands.button(false);
+    assert_eq!(says(&words), "cancelled");
+
+    // All is as before: a click reaches the iPhone.
+    hands.pause(200);
+    hands.click(over.0, over.1);
+    let o = p.orders();
+    assert!(o.len() == 2 && o[0].starts_with("c 0.50") && o[1].starts_with("r 0.50"), "{o:?}");
+    assert!(Phone::tell(&["--close"]));
+    p.over(6000);
+}
+
 /// From the menu of a file or the bubble of a screenshot: nobody looks at a terminal.
 #[test]
 #[ignore]
@@ -459,11 +585,11 @@ fn held_by_what_is_above() {
     hands.go(SCREEN.0 - w / 4.0, 700.0);
     hands.pause(400);
     assert!(near(&p, SCREEN.0 - w / 2.0, 500.0), "{:?}", p.at());
-    // Between the buttons, beside them, and on its edge.
+    // By the dots between the buttons, beside them, and on its edge.
     hands.go(5.0, 900.0);
     put(400.0, 200.0);
     let (mut x, mut y) = (400.0, 200.0);
-    for (name, dx, dy) in [("controls", w / 2.0, h * 0.027), ("beside", 6.0, h * 0.027), ("edge", 5.0, h * 0.6)] {
+    for (name, dx, dy) in [("controls", w * 0.55, h * 0.027), ("beside", 6.0, h * 0.027), ("edge", 5.0, h * 0.6)] {
         hands.go(x + dx, y + dy);
         hands.pause(400);
         hands.button(true);

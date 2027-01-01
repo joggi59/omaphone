@@ -44,8 +44,8 @@ One clipboard for both, text, links and pictures, even when the window is closed
 </td>
 <td width="50%" valign="top">
 <img src="share/pictures/photo.webp" alt="The right-click menu of a picture in Omarchy's files, with Send to iPhone"><br>
-<b>Send it a picture</b><br>
-A right click in Omarchy's files, and it is in the iPhone's photos, thanks to <a href="#a-picture-for-its-photos">a small shortcut</a> you make once.
+<b>Send it a picture, or any file</b><br>
+Drop files on the window: pictures go to the iPhone's photos, thanks to <a href="#a-picture-for-its-photos">a small shortcut</a> you make once, and the rest to its files. For a picture, a right click in Omarchy's files does it too.
 </td>
 </tr>
 <tr>
@@ -81,7 +81,7 @@ Rust, Wayland and the graphics chip, with no toolkit and no browser inside. A st
 - **It unlocks by itself**, once its passcode is in your encrypted keyring.
 - **Its own screen stays dim** while you use it from here, and gets its light back afterwards.
 - **Focus modes and the notification center** are one click away.
-- **Search, home, back, size**: everything has a key or a gesture.
+- **Home, open apps, search, control center, back, size**: everything has a key or a gesture.
 - In English and in French, after your desktop.
 
 ### It wears your theme
@@ -287,6 +287,14 @@ What is copied on one side can be pasted on the other a second or two later: tex
 
 The right it is given lets it ask the Bluetooth chip to listen to this one iPhone and to nobody else. It gives that right up as soon as it has started, and the chip gets its own settings back at the end.
 
+### Files dropped on it
+
+Drag files from any window onto the iPhone and let go. A card says where they go, then how far they are, and a cross stops them. Pictures go to Photos, through [the shortcut below](#a-picture-for-its-photos). Everything else, videos included, goes to Files, under *On My iPhone*, in the folder of an app that shares one: Chrome's if it is there.
+
+Files arrive even while the iPhone is locked. Pictures wait for it to be unlocked, for a minute. A name that is taken already gets a number. Pictures of more than 100 MB go to Files, and folders can't be sent.
+
+This is new: with a real iPhone, only a small file was tried so far. If something doesn't arrive, [tell me](https://github.com/joggi59/omaphone/issues).
+
 ### A picture for its photos
 
 One click, as with AirDrop: a right click on a picture in Omarchy's files, then *Send to iPhone*. Or `omaphone --photo <file>…` from a script. The mirror may be closed, and an iPhone that is locked is waited for, for a minute.
@@ -351,6 +359,7 @@ On the iPhone, forget this computer in Settings › Bluetooth, and turn Develope
 - In an app that asks for Face ID, nobody is there to be seen. Where iOS then asks for the iPhone's passcode, a button over the picture (or Ctrl+Enter) types the saved one. It is only offered, and only typed, when iOS itself says that all that is in front belongs to its own passcode program, so an app can't get it by imitating that screen. It is typed once each time it is asked. Apps that accept nothing but Face ID, or a passcode of their own, stay as they are.
 - Notifications come over Bluetooth, each with its app's logo, also when the mirror is closed. Messages can be answered from the desktop. The bell in the window also leads to the iPhone's own focus modes, such as Sleep or Work, and the button beside it to the iPhone's own list of notifications.
 - A call stays in Omarchy's notifications for as long as it rings, with Answer and Decline. The talking is done at the iPhone. A missed call is kept in the bell. Neither opening nor closing the mirror hangs up.
+- Files dropped on the window go to the iPhone: pictures among its photos, everything else in its Files app, even while it is locked.
 - It follows Omarchy's theme and language (English and French so far).
 
 The window takes the shape of other iPhones too, but none was ever tried, least of all one with a home button.
@@ -363,12 +372,14 @@ The window takes the shape of other iPhones too, but none was ever tried, least 
 | Two fingers | Scroll, further when they go faster, and swipe from the edges |
 | Three fingers up / left / right | Home / back / forward |
 | Pinch, or Ctrl + wheel | Zoom |
-| Just above the iPhone, or right click | Close, lock, home, turn; the bell, the iPhone's list of notifications, its sound on or off, settings |
+| Just above the iPhone, or right click | Close, lock, home, open apps, turn; the bell, the iPhone's list of notifications, its sound on or off, settings |
 | Three fingers down, then up | The settings, and away again |
 | Drag what comes out there, or the metal | Move the window. It never stays under Omarchy's bar |
 | Ctrl or Super + C, X, V, A | Copy, cut, paste, select all, between the two as well |
 | Ctrl + Backspace, Ctrl + ← / → | A whole word, as elsewhere on the desktop |
+| Ctrl + 1, 2, 3, 4 | Home, open apps, search, Control Center |
 | Ctrl + Space, Ctrl + H | Search, home |
+| Files dropped on the iPhone | [Sent to it](#files-dropped-on-it) |
 | A corner of the window, Ctrl + `+` / `-` | Size |
 | Ctrl + Alt + ← / → | Turn the iPhone |
 | F1 | Settings |
@@ -401,7 +412,7 @@ A bug, a translation, an iPhone that doesn't look right, a page that lost you: [
 
 `app/` is Omaphone itself: one Rust program, with a little C where FFmpeg, PipeWire and Pango are spoken to. Three threads share the work:
 
-- the iPhone's (`phone.rs`, `session.rs`, `link.rs`): finds it, opens the tunnel, takes its picture and sound, and hands it what is touched, typed (`typist.rs`) and copied (`clip.rs`), or sent to its photos (`photo.rs`);
+- the iPhone's (`phone.rs`, `session.rs`, `link.rs`): finds it, opens the tunnel, takes its picture and sound, and hands it what is touched, typed (`typist.rs`) and copied (`clip.rs`), or sent to its photos (`photo.rs`) and its files (`files.rs`);
 - the decoder's (`decoder.rs`, `hevc.rs`): the iPhone sends sixty pictures a second even when nothing moves, so those that only say "as before" are recognised, and soon don't even wake it (`coded.rs`);
 - the window's (`window.rs`, `paint.rs`, `draw.rs`, `ui.rs`): only the parts that changed are drawn again, and each picture stays for as long as it did on the iPhone (`pace.rs`).
 

@@ -1,13 +1,13 @@
 //! The mirror's window: what comes in, what is decided, what is shown.
-use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, mpsc::Receiver}, time::Instant};
+use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, mpsc::{self, Receiver}}, time::Instant};
 
 use tokio::sync::{mpsc::UnboundedSender, watch};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use crate::{
-    boost, bus::{Ask, Leaving, State, Wish}, coded::Times, decoder::{Picture, Unseen}, draw::{Alarm, CUBIC, Draw, Ease, Pen, Rect, Rgb, rect}, focus, gl::Screen, glass::{Glass, Out}, keys, mark, pace::{self, Pace},
+    boost, bus::{Ask, Leaving, State, Wish}, coded::Times, decoder::{Picture, Unseen}, draw::{Alarm, CUBIC, Draw, Ease, Pen, Rect, Rgb, rect}, files, focus, gl::Screen, glass::{Glass, Out}, keys, lid::{self, Lid}, mark, pace::{self, Pace},
     paint::{self, Box4, Paint, Stage, Waves}, phone::{Button, Call, Cards, Copied, Held, News, Order, Orders, Passcode, Status}, sound::Volume,
-    theme::{FRAMES, Places, Settings, Theme, Watch, Words}, typist, ui::{ABOVE, Action, Arrival, Do, Island, Offer, Sheet, T, View}, window::{self, Bell, Event, Mods, Window},
+    theme::{FRAMES, Places, Settings, Theme, Watch, Words}, typist, ui::{ABOVE, Action, Arrival, Do, Island, Offer, Parcel, Sheet, T, View}, window::{self, Bell, Event, Mods, Window},
 };
 
 pub type Frame = (Arc<Picture>, Vec<Box4>, Times);
@@ -21,7 +21,7 @@ pub type Known = (Passcode, Cards);
 
 /// What the pointer is on.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Where { Corner(bool, bool), Island, Sheet, Beside, Retry, Offer, Glass, Side(usize), Metal }
+enum Where { Corner(bool, bool), Island, Sheet, Beside, Retry, Offer, Parcel, Glass, Side(usize), Metal }
 
 const SIDES: [Action; 5] = [Action::Settings, Action::VolumeUp, Action::VolumeDown, Action::Lock, Action::Camera];
 const STEPS: [f32; 7] = [520.0, 620.0, 720.0, 820.0, 920.0, 1040.0, 1180.0];
@@ -76,6 +76,8 @@ pub struct App<'a> {
     comes: Option<(i32, i32)>,
 
     island: Island, sheet: Sheet, arrival: Arrival, offer: Offer, glass: Glass,
+    /// What is dropped here: what the desktop lists of it, and what the iPhone isn't there for yet.
+    parcel: Parcel, drops: (mpsc::Sender<Vec<PathBuf>>, Receiver<Vec<PathBuf>>), later: Vec<PathBuf>,
     grab: Option<Where>, sides: [Ease; 5],
     /// While fingers are at it, and as long as the page goes on by itself; and when
     /// they last were.
@@ -86,6 +88,8 @@ pub struct App<'a> {
     /// The pictures that wait for their turn of the screen; the one that is about to
     /// be shown; and those the screen has yet to tell of.
     pace: Pace<Frame>, unseen: Unseen, fresh: Option<(pace::Ns, Times)>, shown: std::collections::VecDeque<(pace::Ns, Times)>,
+    /// What keeps the slider of the iPhone's light out of sight.
+    lid: Lid,
     /// The screen of the arrival, and whether it was there last time.
     waves: Option<Waves>, waved: bool,
     pub closed: bool,
@@ -97,6 +101,9 @@ pub struct App<'a> {
     proved: Vec<(usize, u8, Box4)>,
     #[cfg(test)]
     seen: Vec<(pace::Ns, pace::Ns)>,
+    /// For each picture that was drawn, how much of its top is red.
+    #[cfg(test)]
+    reds: Option<Vec<usize>>,
 }
 
 #[cfg(test)]
@@ -140,8 +147,8 @@ impl<'a> App<'a> {
             links, w, screen, paint: Paint::new(), draw: Draw::new(pen), watch: Watch::new(links.places.clone()), reread: Alarm::default(), theme, words, settings, save: Alarm::default(),
             status: Status::Searching, live: true, still: Alarm::default(), veil: Ease::new(0.0), missing: None, idle: 0, deaf: Alarm::default(), warned: None, locked: false, by_hand: false, picture: false, open: false, reveal: Alarm::default(), passcode: known.0, playing: false, here: false, cards: known.1, resting: false, call: false,
             lies: 0, quarters: 0, refused: Alarm::default(), wanted, keys: BTreeMap::new(), mods: Mods::default(), copied: Alarm::default(), untold: false, at: (0.0, 0.0), inside: false, pixels, held: Some(size), release: Alarm::default(), remember: Alarm::default(),
-            stage: Stage::default(), phone: Rect::default(), unit: 1.0, above: 0.0, comes: None, island: Island::default(), sheet: Sheet::default(), arrival: Arrival::default(), offer: Offer::default(), glass: Glass::default(), grab: None, sides: [Ease::new(0.0); 5], hurry: Alarm::default(), touched: None, hidden: false, late: false, look: Alarm::default(), cover: Cover::default(),
-            dirty: true, everything: true, changed: Vec::new(), pace: Pace::new(pace::RULES, pace::CLOSE), unseen: Unseen::default(), fresh: None, shown: Default::default(), waves: None, waved: false, closed: false,
+            stage: Stage::default(), phone: Rect::default(), unit: 1.0, above: 0.0, comes: None, island: Island::default(), sheet: Sheet::default(), arrival: Arrival::default(), offer: Offer::default(), glass: Glass::default(), parcel: Parcel::default(), drops: mpsc::channel(), later: Vec::new(), grab: None, sides: [Ease::new(0.0); 5], hurry: Alarm::default(), touched: None, hidden: false, late: false, look: Alarm::default(), cover: Cover::default(),
+            dirty: true, everything: true, changed: Vec::new(), pace: Pace::new(pace::RULES, pace::CLOSE), unseen: Unseen::default(), fresh: None, shown: Default::default(), lid: Lid::default(), waves: None, waved: false, closed: false,
             #[cfg(test)]
             shot: None,
             #[cfg(test)]
@@ -150,7 +157,10 @@ impl<'a> App<'a> {
             proved: Vec::new(),
             #[cfg(test)]
             seen: Vec::new(),
+            #[cfg(test)]
+            reds: None,
         };
+        app.w.way.drag.takes = true;
         app.release.set(300);
         app.dress();
         app.place();
@@ -217,11 +227,12 @@ impl<'a> App<'a> {
             Action::Settings => self.with(|s, v, out| s.toggle(false, v, out)),
             Action::Bell => self.with(|s, v, out| s.toggle(true, v, out)),
             Action::Center => self.open_app(focus::LIST.into()),
+            Action::Apps => self.open_app(focus::APPS.into()),
             Action::Mute => self.apply(Do::Mute),
             Action::Turn => self.quarter(self.quarters <= 0),
             Action::Camera => self.open_app("com.apple.camera".into()),
             Action::Lock => { self.resting = true; self.send(Order::Press(Button::Lock)) }
-            Action::Home => self.send(Order::Press(Button::Home)), 
+            Action::Home => self.send(Order::Press(Button::Home)),
             // What is heard is what they change, as on the iPhone.
             Action::VolumeUp | Action::VolumeDown if self.here => self.apply(Do::Volume((self.settings.loud() + if a == Action::VolumeUp { 0.0625 } else { -0.0625 }).clamp(0.0, 1.0))),
             Action::VolumeUp => self.send(Order::Press(Button::VolumeUp)), Action::VolumeDown => self.send(Order::Press(Button::VolumeDown)),
@@ -273,9 +284,14 @@ impl<'a> App<'a> {
     /// The iPhone's picture shows when there is one, and it is unlocked or was
     /// asked for as it is.
     fn reopen(&mut self) {
-        let open = self.status == Status::Ready && self.picture && (!self.shut() || self.by_hand) && !self.reveal.on();
+        let now = Instant::now();
+        let mut open = self.status == Status::Ready && self.picture && (!self.shut() || self.by_hand) && !self.reveal.on();
+        // A call, or the iPhone as it is, can't wait.
+        if open && !self.open && !self.call && !self.by_hand && let Some(until) = self.lid.holds(now) { self.reveal.0 = Some(until); open = false }
+        if self.status != Status::Ready || self.shut() { self.lid.opens(false, now) }
         if open != self.open {
             mark!("OPEN {open}");
+            self.lid.opens(open, now);
             self.open = open;
             self.everything = true;
             self.dirty = true;
@@ -317,6 +333,7 @@ impl<'a> App<'a> {
                 if matches!(s, Status::Searching | Status::Pairing { .. } | Status::Returning | Status::Asleep | Status::Stopped | Status::Failed(_)) { self.picture = false; self.lies = 0; self.release_keys(); self.leave_glass(); self.lives(true); self.veil.put(0.0) }
                 self.reopen();
                 self.share();
+                self.parcels();
             }
             News::Locked(l) => {
                 if l == self.locked { return }
@@ -326,6 +343,7 @@ impl<'a> App<'a> {
                 self.reopen();
                 self.share();
             }
+            News::Top(until) => { self.lid.until(until); self.cover_top() }
             News::Live(l) => self.lives(l),
             News::Passcode(p) => self.passcode = p,
             News::Prompt(on) => { mark!("OFFER {on}"); self.offer.on = on }
@@ -338,6 +356,7 @@ impl<'a> App<'a> {
             News::Turned(q) => if q != self.lies {
                 let was = self.turned();
                 self.lies = q;
+                self.uncover_top();
                 if self.turned() != was { self.resize(self.settings.height); }
                 self.leave_glass();
                 self.place();
@@ -352,6 +371,7 @@ impl<'a> App<'a> {
                 self.reopen();
             }
             News::Say(words) => self.island.say(words),
+            News::Parcel(p) => self.parcel.say(p),
             News::Rounding(r) => if r != self.theme.radius { self.theme.radius = r },
             News::Asked(a) => match a {
                 Ask::Show => self.wish(Wish::GoToMirror),
@@ -371,10 +391,32 @@ impl<'a> App<'a> {
         }
     }
 
+    /// What was dropped goes as soon as the iPhone is there, locked or not; and when it
+    /// leaves, so does all that is on its way.
+    fn parcels(&mut self) {
+        use Status as S;
+        let gone = matches!(self.status, S::Stopped | S::Pairing { .. } | S::Asleep | S::Returning | S::Failed(_));
+        self.w.way.drag.takes = !gone;
+        if gone { self.later.clear(); if self.parcel.goes() { self.parcel.say(files::Parcel::Not(files::LOST)) } }
+        if self.status == S::Ready && !self.later.is_empty() { let all = std::mem::take(&mut self.later); self.send(Order::Send(all)) }
+    }
+    fn dropped(&mut self, all: Vec<PathBuf>) {
+        self.dirty = true;
+        if all.is_empty() { return self.parcel.say(files::Parcel::Not(T("Only files of this computer can be sent."))) }
+        self.later.extend(all);
+        self.parcel.say(files::Parcel::Later);
+        self.parcels();
+    }
+
+    /// The top of the picture stays as it is.
+    fn cover_top(&mut self) { if self.open && self.live { self.lid.lay(self.lies, self.paint.shows(), Instant::now()) } }
+    fn uncover_top(&mut self) { if let Some((p, place)) = self.lid.lift(Instant::now()) { self.paint.take(&p, &[place]); self.changed.push(self.paint.land(&self.stage, place)) } }
+
     fn frame(&mut self, f: Frame, shows: bool) {
         let (p, changed, times) = f;
         // Each only tells what changed since the one before, seen or not.
         let Some(changed) = self.unseen.with(&p, changed, shows) else { return };
+        let changed = self.lid.comes(&p, changed, Instant::now());
         self.paint.take(&p, &changed);
         // One that comes after the end is nobody's.
         if matches!(self.status, Status::Returning | Status::Pairing { .. } | Status::Asleep | Status::Stopped | Status::Failed(_)) { return }
@@ -404,6 +446,7 @@ impl<'a> App<'a> {
         let (l, r, t, b) = (x < c, x >= w - c, below < c, y >= h - c);
         if below >= 0.0 && (l || r) && (t || b) { return Where::Corner(l, t) }
         if self.island.covers(x, y, v) { return Where::Island }
+        if self.parcel.covers(x, y) { return Where::Parcel }
         if self.sheet.covers(x, y, v.now) { return Where::Sheet }
         if self.phone.has(x, y) {
             if self.sheet.shown { return Where::Beside }
@@ -435,11 +478,12 @@ impl<'a> App<'a> {
         let free = calm && !self.sheet.shown || self.grab == Some(Where::Offer);
         self.offer.over(at.filter(|_| free));
         if self.offer.hot() != was { self.dirty = true }
+        if self.parcel.over(at.filter(|_| calm || self.grab == Some(Where::Parcel))) { self.dirty = true }
         let Some((x, y)) = at else { return };
         let shape = match self.grab.unwrap_or_else(|| self.at(x, y, &self.view())) {
             Where::Corner(l, t) => if l == t { Shape::NwseResize } else { Shape::NeswResize },
             Where::Island => self.island.cursor(), Where::Sheet => self.sheet.cursor(),
-            Where::Retry | Where::Offer | Where::Side(_) => Shape::Pointer,
+            Where::Retry | Where::Offer | Where::Parcel | Where::Side(_) => Shape::Pointer,
             _ => Shape::Default,
         };
         self.w.cursor(shape);
@@ -502,6 +546,8 @@ impl<'a> App<'a> {
             Event::Focus(true) => { self.wish(Wish::Rounding); if self.status == Status::Asleep { self.send(Order::Start) } }
             Event::Focus(false) => { self.release_keys(); self.pull() }
             Event::Hidden(_) => self.see(),
+            Event::Over(on) => { self.parcel.over = on; if on { self.leave_glass() } self.dirty = true }
+            Event::Dropped => { let (to, bell) = (self.drops.0.clone(), self.links.bell.clone()); self.w.read_drop(move |list| { let _ = to.send(files::listed(&list)); bell.ring() }) }
             Event::Copied => { self.untold = true; self.share() }
             Event::Move(..) => match self.grab {
                 Some(Where::Glass) => { self.glass.motion(gx, gy); self.tell_glass() }
@@ -531,12 +577,13 @@ impl<'a> App<'a> {
                     Where::Beside => self.with(|s, v, out| s.close(v, out)),
                     Where::Retry => { self.arrival.press(); }
                     Where::Offer => self.offer.press(),
+                    Where::Parcel => self.parcel.press(),
                     Where::Glass => {
                         self.resting = false;
                         if self.shut() { self.grab = None; self.send(Order::Unlock) }
                         // It is told why nothing happens.
                         else if !self.live { self.grab = None; self.still.set(0) }
-                        else { self.glass.press(gx, gy); self.tell_glass() }
+                        else { if gy < self.phone.w.max(self.phone.h) * (lid::PART + 0.03) { self.uncover_top() } self.glass.press(gx, gy); self.tell_glass() }
                     }
                     Where::Side(_) => {}
                     Where::Metal => { self.grab = None; self.w.start_move() }
@@ -555,7 +602,9 @@ impl<'a> App<'a> {
                     Some(Where::Island) => if let Some(a) = self.island.release() { self.act(a) },
                     Some(Where::Sheet) => self.with(|s, v, out| s.release(v, out)),
                     Some(Where::Offer) => if self.offer.release() { self.fill() },
-                    Some(Where::Retry) => if self.arrival.release() { self.send(Order::Start) },
+                    // Not sent yet, it never is.
+                    Some(Where::Parcel) => if self.parcel.release() { if self.later.is_empty() { self.send(Order::Enough) } else { self.later.clear(); self.parcel.say(files::Parcel::Not(T("Stopped: not everything was sent."))) } },
+                    Some(Where::Retry) => if self.arrival.release() { let paused = Arrival::paused(&self.view()); self.resting = false; self.send(if paused { Order::Unlock } else { Order::Start }) },
                     Some(Where::Side(i)) => if self.at(x, y, &self.view()) == Where::Side(i) { self.act(SIDES[i]) },
                     _ => {}
                 }
@@ -618,6 +667,8 @@ impl<'a> App<'a> {
         let letter = if (0x41..=0x5A).contains(&sign) { sign + 32 } else { sign };
         if down {
             self.hasten(300);
+            // What is written may show there.
+            self.uncover_top();
             match (m.ctrl, m.alt, letter) {
                 (false, false, 0xFFBE) => return self.act(Action::Settings), // F1
                 (true, false, 0x71) => return self.act(Action::Close),       // Ctrl+Q
@@ -626,6 +677,16 @@ impl<'a> App<'a> {
                 (true, true, 0xFF51) => return self.quarter(true),
                 (true, true, 0xFF53) => return self.quarter(false),
                 _ => {}
+            }
+            // By their place on the keyboard, as a French one writes & é " ' there.
+            if m.ctrl && !m.alt && !m.shift && !m.logo && self.usable() {
+                match code {
+                    2 => return self.act(Action::Home),
+                    3 => return self.act(Action::Apps),
+                    4 => return self.send(Order::Chord(typist::COMMAND, 0x2C)),
+                    5 => return self.open_app(focus::CONTROL.into()),
+                    _ => {}
+                }
             }
             if self.sheet.open(&self.view()) { return self.with(|s, v, out| s.key(code, sign, m.shift, v, out)) }
             if m.ctrl && !m.alt && !m.shift && !m.logo && matches!(sign, 0xFF0D | 0xFF8D) { return self.fill() } // Ctrl+Enter
@@ -683,6 +744,7 @@ impl<'a> App<'a> {
         self.glass.tick(now);
         self.tell_glass();
         if self.reveal.rings(now) { self.reopen() }
+        if self.lid.over(now) { self.uncover_top() }
         if self.copied.rings(now) { self.pull() }
         if self.hurry.rings(now) { boost::hurry(false) }
         if self.look.rings(now) { if self.w.way.waiting { self.late = true; self.see() } else if !self.hidden || self.cover.on { self.w.probe(self.cover.on); self.look.set(1000) } }
@@ -717,14 +779,13 @@ impl<'a> App<'a> {
             if theme != self.theme || words != self.words { (self.theme, self.words) = (theme, words); self.draw.forget(); self.dress(); (self.everything, self.dirty) = (true, true) }
             self.wish(Wish::Rounding);
         }
-        let (a, b) = (self.island.next(), self.sheet.next());
-        if a.is_some_and(|t| t <= now) || b.is_some_and(|t| t <= now) { self.dirty = true }
+        if [self.island.next(), self.sheet.next(), self.parcel.next()].into_iter().flatten().any(|t| t <= now) { self.dirty = true }
     }
     /// What only changes how it looks waits for the compositor, which may take
     /// long: nobody sees the window then.
     fn next(&self) -> Option<Instant> {
-        let drawn = if self.rests() { [None; 3] } else { [self.island.next(), self.sheet.next(), self.pace.next().map(|t| Instant::now() + std::time::Duration::from_nanos((t - pace::now()).max(0) as u64))] };
-        [self.reveal, self.still, self.copied, self.hurry, self.look, self.save, self.release, self.remember, self.refused, self.reread, self.deaf].iter().filter_map(|a| a.0).chain(self.glass.next()).chain(drawn.into_iter().flatten()).min()
+        let drawn = if self.rests() { [None; 4] } else { [self.island.next(), self.sheet.next(), self.parcel.next(), self.pace.next().map(|t| Instant::now() + std::time::Duration::from_nanos((t - pace::now()).max(0) as u64))] };
+        [self.reveal, self.still, self.copied, self.hurry, self.look, self.save, self.release, self.remember, self.refused, self.reread, self.deaf].iter().filter_map(|a| a.0).chain(self.glass.next()).chain(self.lid.next()).chain(drawn.into_iter().flatten()).min()
     }
 
     fn show(&mut self, now: Instant) {
@@ -740,6 +801,7 @@ impl<'a> App<'a> {
             island.tick(now);
             arrival.tick(&v, sheet.open(&v));
             self.offer.tick(now);
+            self.parcel.tick(now);
             if arrival.moving(now) { arrival.step(now) }
             let scale = self.w.way.scale as f32 / 120.0;
             for _ in 0..2 {
@@ -749,6 +811,7 @@ impl<'a> App<'a> {
                 self.offer.draw(&mut draw, &v);
                 sheet.draw(&mut draw, &v, &island);
                 island.draw(&mut draw, &v);
+                self.parcel.draw(&mut draw, &v);
                 if !draw.spilled { break }
                 draw.forget();
                 self.everything = true;
@@ -759,9 +822,9 @@ impl<'a> App<'a> {
             for i in 0..5 { self.sides[i].go((down == Some(i)) as u8 as f32, 70, CUBIC, now); pressed[i] = self.sides[i].at(now) }
             for i in 0..5 { if pressed[i] != self.paint.pressed[i] { let (b, u) = (self.stage.buttons()[i], self.stage.unit); let w = self.stage.size().0; let reach = (13.0 * u).ceil() as i32; self.changed.push(self.stage.out([if b.0 { w - reach } else { 0 }, (b.1 * u) as i32 - 2, reach, (b.2 * u) as i32 + 4])) } }
             self.paint.pressed = pressed;
-            let dim = DIM * self.veil.at(now);
+            let dim = DIM * self.veil.at(now).max(self.parcel.dark(now));
             if dim != self.paint.dim { self.paint.dim = dim; self.changed.push(self.stage.out(self.stage.picture)) }
-            let moving = arrival.moving(now) || sheet.moving(now) || island.moving(now) || self.offer.moving(now) || self.veil.moving(now) || self.sides.iter().any(|s| s.moving(now));
+            let moving = arrival.moving(now) || sheet.moving(now) || island.moving(now) || self.offer.moving(now) || self.parcel.moving(now) || self.veil.moving(now) || self.sides.iter().any(|s| s.moving(now));
             if arrival.moving(now) || self.waved { self.changed.push(self.stage.out(self.stage.picture)) }
             self.waved = arrival.here();
             self.waves = arrival.here().then(|| Waves { time: arrival.time, calm: arrival.calm(now), shown: arrival.shown, gone: arrival.gone, cell: (11.0 * self.unit).max(6.0) * scale, back: self.theme.back(), front: self.theme.front(), accent: self.theme.accent(), second: self.theme.colour("magenta"), third: self.theme.colour("cyan") });
@@ -776,6 +839,8 @@ impl<'a> App<'a> {
         if let Some(to) = self.shot.take() { crate::bench::save(self.stage.window, &to) }
         #[cfg(test)]
         if self.proves { self.prove() }
+        #[cfg(test)]
+        if self.reds.is_some() { let (w, h) = self.stage.window; let n = crate::bench::read((w, h)).chunks_exact(4).skip((w * h * 3 / 4) as usize).filter(|p| p[0] > 180 && p[1] < 70 && p[2] < 70).count(); self.reds.as_mut().unwrap().push(n) }
         if !self.w.way.waiting { self.look.set(1000) }
         self.w.prepare(opaque.as_deref(), self.fresh.map_or(window::OTHER, |f| f.0));
         self.screen.show(&shown);
@@ -808,6 +873,7 @@ impl<'a> App<'a> {
         while let Some(e) = self.w.way.events.pop_front() { self.event(e) }
         // What comes once it is closed is for whoever closed it to answer.
         while !self.closed && let Ok(n) = self.links.news.try_recv() { self.hear(n) }
+        while let Ok(all) = self.drops.1.try_recv() { self.dropped(all) }
         if self.closed { return Ok(()) }
         self.pictures();
         let now = Instant::now();

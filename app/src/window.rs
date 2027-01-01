@@ -6,7 +6,7 @@ use wayland_client::{
     event_created_child,
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_surface},
+    protocol::{wl_callback, wl_compositor, wl_data_device, wl_data_device_manager::{self, DndAction}, wl_data_offer, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_surface},
 };
 use wayland_protocols::{
     ext::data_control::v1::client::{ext_data_control_device_v1, ext_data_control_manager_v1, ext_data_control_offer_v1, ext_data_control_source_v1},
@@ -47,6 +47,8 @@ pub enum Event {
     Key { code: u32, sign: u32, down: bool },
     /// Something was copied on the computer, by another program.
     Copied,
+    /// Files are held over the window, or not any more; and let go there.
+    Over(bool), Dropped,
     /// The compositor is ready for another picture.
     Turn,
     /// A picture reached the screen, at this time of the monotonic clock, in
@@ -163,7 +165,22 @@ pub struct Way {
     outputs: Vec<Output>,
     on: Option<wl_output::WlOutput>,
     pub board: Board,
+    pub drag: Drag,
 }
+
+/// What another window lets go over this one. Only files are of use, and only a copy is
+/// asked for: what they are dragged from keeps them.
+#[derive(Default)]
+pub struct Drag {
+    device: Option<wl_data_device::WlDataDevice>,
+    /// Those that were shown, whether they are files, and whether a copy was agreed on.
+    offers: Vec<(wl_data_offer::WlDataOffer, bool, bool)>,
+    over: Option<wl_data_offer::WlDataOffer>,
+    dropped: Option<(wl_data_offer::WlDataOffer, bool)>,
+    /// The window takes them now.
+    pub takes: bool,
+}
+const FILES: &str = "text/uri-list";
 
 struct Output { it: wl_output::WlOutput, size: (i32, i32), turned: bool, scale: i32 }
 
@@ -212,6 +229,8 @@ impl Window {
         let outputs = globals.contents().with_list(|l| l.iter().filter(|g| g.interface == "wl_output").map(|g| (g.name, g.version.min(4))).collect::<Vec<_>>()).into_iter().map(|(n, v)| Output { it: globals.registry().bind(n, v, &q, ()), size: (0, 0), turned: false, scale: 1 }).collect();
         let mut board = Board { manager: globals.bind(&q, 1..=1, ()).ok(), ..Default::default() };
         if let (Some(m), Some(s)) = (&board.manager, &seat) { board.device = Some(m.get_data_device(s, &q, ())) }
+        let mut drag = Drag::default();
+        if let (Ok(m), Some(s)) = (globals.bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(&q, 3..=3, ()), &seat) { drag.device = Some(m.get_data_device(s, &q, ())) }
         let surface = compositor.create_surface(&q, ());
         let viewport = globals.bind::<wp_viewporter::WpViewporter, _, _>(&q, 1..=1, ()).ok().map(|v| v.get_viewport(&surface, &q, ()));
         if let Ok(m) = globals.bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(&q, 1..=1, ()) { m.get_fractional_scale(&surface, &q, ()); }
@@ -225,7 +244,7 @@ impl Window {
             shapes: globals.bind(&q, 1..=1, ()).ok(), shape: None, gestures: globals.bind(&q, 1..=3, ()).ok(),
             layout: Layout { context: std::ptr::null_mut(), state: std::ptr::null_mut(), compose: std::ptr::null_mut() }, typed: None, repeat: (25, 600),
             size: (0, 0), scale: 120, asked: (0, 0), ready: false, hidden: false, focused: false, inside: false,
-            entered: 0, pressed: 0, shown_as: None, axis: Axis::default(), spread: 1.0, waiting: false, outputs, on: None, board,
+            entered: 0, pressed: 0, shown_as: None, axis: Axis::default(), spread: 1.0, waiting: false, outputs, on: None, board, drag,
         };
         let presentation = globals.bind(&q, 1..=2, ()).ok();
         let mut w = Self { connection, queue, way, compositor, surface, xdg, viewport, presentation };
@@ -303,6 +322,23 @@ impl Window {
         }).map(|(o, kind)| std::io::pipe().map(|(from, to)| { o.receive(kind.into(), to.as_fd()); (kind != PNG, from) })).transpose();
         let _ = self.connection.flush();
         std::thread::spawn(move || then(found.and_then(|f| f.map(|(text, from)| all(from).map(|d| (text, d))).transpose()).map(|f| f.filter(|f| !f.1.is_empty()))));
+    }
+    /// Reads the list of the files that were let go, aside. Nothing when it can't be read.
+    pub fn read_drop(&mut self, then: impl FnOnce(Vec<u8>) + Send + 'static) {
+        let Some((offer, copies)) = self.way.drag.dropped.take() else { return };
+        let Ok((from, to)) = std::io::pipe() else { return offer.destroy() };
+        offer.receive(FILES.into(), to.as_fd());
+        drop(to);
+        let _ = self.connection.flush();
+        let connection = self.connection.clone();
+        std::thread::spawn(move || {
+            let list = all(from).unwrap_or_default();
+            // Without an action that was agreed on, this would be a mistake, and end the window.
+            if copies { offer.finish() }
+            offer.destroy();
+            let _ = connection.flush();
+            then(list)
+        });
     }
     /// Fills it.
     pub fn fill_board(&mut self, text: bool, data: Vec<u8>) {
@@ -414,6 +450,49 @@ impl Dispatch<ext_data_control_source_v1::ExtDataControlSourceV1, ()> for Way {
             // Whoever pastes may be slow to read it.
             ext_data_control_source_v1::Event::Send { fd, .. } => if let Some((s, data)) = &way.board.given && s == source { let data = data.clone(); std::thread::spawn(move || { let _ = std::fs::File::from(fd).write_all(&data); }); },
             ext_data_control_source_v1::Event::Cancelled => { source.destroy(); if way.board.given.as_ref().is_some_and(|g| g.0 == *source) { way.board.given = None } }
+            _ => {}
+        }
+    }
+}
+delegate_noop!(Way: ignore wl_data_device_manager::WlDataDeviceManager);
+impl Dispatch<wl_data_device::WlDataDevice, ()> for Way {
+    fn event(way: &mut Self, _: &wl_data_device::WlDataDevice, event: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        use wl_data_device::Event as E;
+        let d = &mut way.drag;
+        match event {
+            E::DataOffer { id } => d.offers.push((id, false, false)),
+            E::Enter { serial, id: Some(id), .. } => {
+                let files = d.takes && d.offers.iter().any(|o| o.0 == id && o.1);
+                // Refused, the pointer shows it.
+                id.accept(serial, files.then(|| FILES.into()));
+                let wants = if files { DndAction::Copy } else { DndAction::None };
+                id.set_actions(wants, wants);
+                d.over = Some(id);
+                if files { way.events.push_back(Event::Over(true)) }
+            }
+            E::Leave => {
+                if let Some(id) = d.over.take() { d.offers.retain(|o| o.0 != id); id.destroy() }
+                way.events.push_back(Event::Over(false));
+            }
+            E::Drop => if let Some(id) = d.over.take() {
+                let copies = d.offers.iter().any(|o| o.0 == id && o.2);
+                d.offers.retain(|o| o.0 != id);
+                if let Some((old, _)) = d.dropped.replace((id, copies)) { old.destroy() }
+                way.events.extend([Event::Over(false), Event::Dropped]);
+            },
+            // The clipboard is read in another way.
+            E::Selection { .. } => { let over = d.over.clone(); d.offers.retain(|o| { let keep = Some(&o.0) == over.as_ref(); if !keep { o.0.destroy() } keep }) }
+            _ => {}
+        }
+    }
+    event_created_child!(Way, wl_data_device::WlDataDevice, [wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ())]);
+}
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for Way {
+    fn event(way: &mut Self, offer: &wl_data_offer::WlDataOffer, event: wl_data_offer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let Some(o) = way.drag.offers.iter_mut().find(|o| o.0 == *offer) else { return };
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => o.1 |= mime_type == FILES,
+            wl_data_offer::Event::Action { dnd_action } => o.2 = dnd_action == WEnum::Value(DndAction::Copy),
             _ => {}
         }
     }

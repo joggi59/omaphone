@@ -361,7 +361,7 @@ impl Idevice {
     ///
     /// # Errors
     /// Returns `IdeviceError` if serialization or transmission fails
-    async fn send_plist(&mut self, message: plist::Value) -> Result<(), IdeviceError> {
+    pub async fn send_plist(&mut self, message: plist::Value) -> Result<(), IdeviceError> {
         if let Some(socket) = &mut self.socket {
             debug!("Sending plist: {}", pretty_print_plist(&message));
 
@@ -572,7 +572,7 @@ impl Idevice {
     ///
     /// # Errors
     /// Returns `IdeviceError` if reading, parsing fails, or device reports an error
-    async fn read_plist(&mut self) -> Result<plist::Dictionary, IdeviceError> {
+    pub async fn read_plist(&mut self) -> Result<plist::Dictionary, IdeviceError> {
         let res = self.read_plist_value().await?;
         let res: plist::Dictionary = plist::from_value(&res)?;
         debug!("Received plist: {}", pretty_print_dictionary(&res));

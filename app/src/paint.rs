@@ -419,6 +419,8 @@ impl Paint {
         self.tint = if p.matrix == 5 || p.matrix == 6 { [1.402, -0.344136, -0.714136, 1.772] } else { [1.5748, -0.187324, -0.468124, 1.8556] }.map(|v| v * spread);
     }
 
+    /// How much of what comes is the iPhone's screen.
+    pub fn shows(&self) -> (i32, i32) { self.shows }
     /// Where in the window a part of the iPhone's picture lands, with what its
     /// neighbours borrow from it.
     pub fn land(&self, stage: &Stage, b: Box4) -> Box4 {

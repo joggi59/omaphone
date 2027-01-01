@@ -4,9 +4,10 @@
 //! when it was taken, by a clock that counts 24 in a millisecond.
 use std::process::Stdio;
 
+use idevice::{Idevice, afc::AfcClient};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt, BufReader}, sync::mpsc::{UnboundedReceiver, UnboundedSender}};
 
-use crate::{coded::Pictures, link::Res, pair::{Cable, Paired, Seen}, phone::{Button, Copied, Held, News, Order, Side, Status, Why}, photo::{Photo, Sent}};
+use crate::{coded::Pictures, files::{self, There}, link::Res, pair::{Cable, Paired, Seen}, phone::{Button, Copied, Held, News, Order, Side, Status, Why}, photo::{Photo, Sent}};
 
 pub fn wanted() -> bool { static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *W.get_or_init(|| std::env::var_os("OMAPHONE_ENGINE").is_some()) }
 
@@ -34,6 +35,25 @@ async fn holds(held: Held) -> Option<Option<String>> {
     Some(held.await.ok()?.map(|c| match c { Copied::Text(t) => format!("t {}", hex(t.as_bytes())), Copied::Png(p) => format!("i {}", hex(&p)) }))
 }
 
+/// A folder of this computer in the place of one of the iPhone's: the engine speaks for it, `how` tells what goes wrong.
+pub fn folder(engine: &std::ffi::OsStr, place: &std::path::Path, how: &str) -> Res<AfcClient> {
+    let mut c = tokio::process::Command::new(engine).arg("files").arg(place).arg(how).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let ends = tokio::io::join(c.stdout.take().unwrap(), c.stdin.take().unwrap());
+    Ok(AfcClient::new(Idevice::new(Box::new(ends), "")))
+}
+
+/// Where the files go that the window sends: into the folder FAKE_FILES.
+struct Shelf { locked: std::rc::Rc<std::cell::Cell<bool>>, enough: std::rc::Rc<std::cell::Cell<bool>>, lines: UnboundedSender<String> }
+impl There for Shelf {
+    async fn folder(&mut self) -> Res<Option<(AfcClient, String)>> {
+        let place = std::env::var_os("FAKE_FILES").ok_or("no folder")?;
+        Ok(Some((folder(&std::env::var_os("OMAPHONE_ENGINE").unwrap(), place.as_ref(), &std::env::var("FAKE_FILES_HOW").unwrap_or_default())?, "Chrome".into())))
+    }
+    async fn photos(&mut self, all: Vec<Photo>) -> Sent { if self.locked() { return Sent::Locked } let _ = self.lines.send(format!("photos {}", sizes(&all).join(" "))); Sent::There }
+    fn locked(&self) -> bool { self.locked.get() }
+    fn enough(&self) -> bool { self.enough.get() }
+}
+
 fn sizes(all: &[Photo]) -> Vec<String> { all.iter().map(|p| format!("{}:{}", p.kind, p.bytes.len())).collect() }
 /// Without a mirror: it answers with a word.
 pub async fn photos(all: &[Photo]) -> Sent {
@@ -46,14 +66,25 @@ pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<New
     let (mut to, mut from) = (engine.stdin.take().unwrap(), BufReader::with_capacity(1 << 16, engine.stdout.take().unwrap()));
     let locked = std::rc::Rc::new(std::cell::Cell::new(false));
     let (shut, say) = (locked.clone(), news.clone());
+    let (parcels, mut dropped) = tokio::sync::mpsc::unbounded_channel();
+    let (lines, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let enough = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (mut shelf, tells) = (Shelf { locked: locked.clone(), enough: enough.clone(), lines }, news.clone());
+    let courier = tokio::task::spawn_local(async move { while let Some(all) = dropped.recv().await { shelf.enough.set(false); files::send(all, &mut shelf, |p| { let _ = tells.send(News::Parcel(p)); }).await } });
     let write = tokio::task::spawn_local(async move {
-        while let Some(o) = orders.recv().await {
+        loop {
+            let o = tokio::select! {
+                o = orders.recv() => match o { Some(o) => o, None => break },
+                Some(l) = told.recv() => { if to.write_all(format!("{l}\n").as_bytes()).await.is_err() { break } continue }
+            };
             let quit = matches!(o, Order::Quit);
             let l = match o {
                 Order::Photos(all, said) => { let _ = said.send(if shut.get() { Sent::Locked } else { Sent::There }); (!shut.get()).then(|| format!("photos {}", sizes(&all).join(" "))) }
                 Order::Paste(held) => match holds(held).await { Some(Some(c)) => Some(format!("paste {c} 25")), Some(None) => Some("chord 227 25".into()), None => { let _ = say.send(News::Missing(false)); None } },
                 // Only a text goes there that nobody pastes yet.
                 Order::Copied(held) => Some(match holds(held).await.flatten() { Some(c) => format!("copied {}", &c[2..]), None => "copied".into() }),
+                Order::Send(all) => { let _ = parcels.send(all); None }
+                Order::Enough => { enough.set(true); Some("enough".into()) }
                 o => line(&o),
             };
             if let Some(l) = l && to.write_all(format!("{l}\n").as_bytes()).await.is_err() { break }
@@ -77,7 +108,7 @@ pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<New
                 let _ = news.send(match (w.first().copied().unwrap_or(""), w.get(1).copied().unwrap_or("")) {
                     ("state", s) => News::Status(match s { "searching" => Status::Searching, "preparing" => Status::Preparing, "held" => Status::Held, "connecting" => Status::Connecting, "waking" => Status::Waking, "ready" => Status::Ready, _ => continue }),
                     ("error", e) => { end = Err(match e { "notfound" => Why::NotFound, "unpaired" => Why::Unpaired, "stranger" => Why::Stranger, "closed" => Why::Closed, "lost" => Why::Lost, "image" => Why::Image, "noimage" => Why::NoImage, _ => Why::Other }); break }
-                    ("screen", _) => News::Screen(n(1), n(2)), ("sized", _) => News::Sized(n(1), n(2)), ("color", _) => News::Colour(n(1) as u32),
+                    ("top", t) => News::Top(std::time::Instant::now() + std::time::Duration::from_secs_f32(t.parse().unwrap())), ("screen", _) => News::Screen(n(1), n(2)), ("sized", _) => News::Sized(n(1), n(2)), ("color", _) => News::Colour(n(1) as u32),
                     ("turn", _) => News::Turned(match n(1) { 2 => 2, 3 => 3, 4 => 1, _ => 0 }),
                     ("locked", _) => News::Locked(true), ("unlocked", _) => News::Locked(false), ("awake", _) => News::Awake, ("typed", w) => News::Typed(w == "heard"), ("missing", w) => News::Missing(w == "enter"), ("asks", w) => News::Prompt(w != "nothing"), _ => continue,
                 });
@@ -86,6 +117,7 @@ pub async fn run(mut orders: UnboundedReceiver<Order>, news: UnboundedSender<New
         }
     }
     write.abort();
+    courier.abort();
     end
 }
 

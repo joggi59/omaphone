@@ -18,6 +18,9 @@ use crate::{link::Res, mark, phone::Side, session::{Hands, Way, part}};
 /// the one of its notifications.
 pub const NAME: &str = "focus";
 pub const LIST: &str = "notifications";
+/// The apps that are open, and the control centre.
+pub const APPS: &str = "apps";
+pub const CONTROL: &str = "control";
 
 type Spot = (f32, f32);
 const fn ms(n: u64) -> Duration { Duration::from_millis(n) }
@@ -108,6 +111,18 @@ async fn pull(hands: &Hands, turn: u8, across: f32, far: f32) -> Result<(), Idev
 
 /// Pulls down the iPhone's own list of its notifications.
 pub async fn list(hands: &Hands, turn: u8) -> Result<(), IdeviceError> { pull(hands, turn, 0.3, 0.75).await }
+
+/// Pulls down the control centre.
+pub async fn control(hands: &Hands, turn: u8) -> Result<(), IdeviceError> { pull(hands, turn, 0.9, 0.4).await }
+
+/// Brings up the apps that are open. The finger rests on its way up: one that leaves at speed
+/// goes home.
+pub async fn apps(hands: &Hands, turn: u8) -> Result<(), IdeviceError> { stroke(hands, rise(turn), 14).await }
+fn rise(turn: u8) -> (Side, Vec<Spot>) {
+    let (top, mut way) = line(turn, 0.5, (1.0, 0.58), 12);
+    way.extend([way[12]; 24]);
+    (match top { Side::Left => Side::Right, Side::Right => Side::Left, _ => Side::Bottom }, way)
+}
 
 /// In the trials, another button of another app.
 fn looked_for() -> Option<String> {
@@ -259,6 +274,16 @@ mod tests {
         // Its top is then on the left of the upright screen, or on the right.
         assert_eq!(ends(1), (Side::Left, (0.0, 0.7), (0.75, 0.7)));
         assert_eq!(ends(3), (Side::Right, (1.0, 0.3), (0.25, 0.3)));
+    }
+
+    /// It comes from the bottom of what is in front, and rests for a third of a second.
+    #[test]
+    fn up_to_the_open_apps_however_it_lies() {
+        let near = |s: Spot| ((s.0 * 100.0).round() / 100.0, (s.1 * 100.0).round() / 100.0);
+        let ends = |turn| { let (side, way) = rise(turn); assert!(way.len() == 37 && way[12..].iter().all(|s| *s == way[12])); (side, near(way[0]), near(way[36])) };
+        assert_eq!(ends(0), (Side::Bottom, (0.5, 1.0), (0.5, 0.58)));
+        assert_eq!(ends(1), (Side::Right, (1.0, 0.5), (0.58, 0.5)));
+        assert_eq!((ends(3).0, ends(3).1), (Side::Left, (0.0, 0.5)));
     }
 
     /// A control centre of buttons by their middle, with names told as late as

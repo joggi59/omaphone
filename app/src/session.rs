@@ -19,7 +19,7 @@ use idevice::{
 };
 use tokio::{sync::{Notify, mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel}, oneshot, watch}, time::{sleep, sleep_until, timeout}};
 
-use crate::{clip, coded::Pictures, focus, lamp::{self, Lamp}, link::{self, Line, MODEL, Res}, mark, photo::{self, Sent}, prompt, phone::{Button, Call, News, Order, Side, Status, Why}, typist::{self, Hole, Place, Typist, Went}, ui::T};
+use crate::{clip, coded::Pictures, files, focus, lamp::{self, Lamp}, link::{self, Line, MODEL, Res}, mark, photo::{self, Sent}, prompt, phone::{Button, Call, News, Order, Side, Status, Why}, typist::{self, Hole, Place, Typist, Went}, ui::T};
 
 pub type Wire = Box<dyn ReadWrite>;
 type Shared<T> = Arc<tokio::sync::Mutex<T>>;
@@ -144,6 +144,7 @@ async fn session(orders: &mut UnboundedReceiver<Order>, news: &UnboundedSender<N
     let mut beside = Beside(Vec::new());
     let dead = Arc::new(Notify::new());
     let want = Arc::new(Want::new());
+    let _ = want.tells.set(news.clone());
 
     // The real size of the screen: the picture has black padding around it.
     let (mut w, say) = (way.clone(), news.clone());
@@ -322,6 +323,13 @@ async fn session(orders: &mut UnboundedReceiver<Order>, news: &UnboundedSender<N
     let (calls, called) = unbounded_channel();
     beside.0.push(tokio::task::spawn_local(act(called, way.clone(), hands.clone(), want.clone(), clip, news.clone(), Needed(dead.clone()))));
 
+    // Files go beside all that, one drop after the other.
+    let (parcels, mut dropped) = unbounded_channel();
+    let (mut end, say) = (Shelf { way: way.clone(), calls: calls.clone(), want: want.clone(), folder: files::Folder::default() }, news.clone());
+    beside.0.push(tokio::task::spawn_local(async move {
+        while let Some(all) = dropped.recv().await { end.want.enough.store(false, Relaxed); files::send(all, &mut end, |p| { let _ = say.send(News::Parcel(p)); }).await }
+    }));
+
     // A locked iPhone is woken and brought to its passcode, and locked again
     // when the mirror closes.
     let mut locked = timeout(Duration::from_secs(2), lock.recv()).await.ok().flatten().unwrap_or(false);
@@ -384,7 +392,8 @@ async fn session(orders: &mut UnboundedReceiver<Order>, news: &UnboundedSender<N
             }
         }
         while let Ok(l) = lock.try_recv() { locked = l }
-    } else if let Some(o) = dim { let _ = deeds.send(Deed::Do(o)); }
+    // Its slider is there in a moment: the window waits for that from the start.
+    } else if let Some(o) = dim { if !locked { want.lights(17) } let _ = deeds.send(Deed::Do(o)); }
     let _ = news.send(News::Locked(locked));
     let _ = news.send(News::Status(Status::Ready));
     mark!("STEP ready");
@@ -511,6 +520,9 @@ async fn session(orders: &mut UnboundedReceiver<Order>, news: &UnboundedSender<N
             }
         };
         let Some(mut order) = order else { break Ok(()) };
+        // None of this touches its screen.
+        if let Order::Send(all) = order { let _ = parcels.send(all); continue }
+        if matches!(order, Order::Enough) { want.enough.store(true, Relaxed); continue }
         // Somebody pulls at the window: its last size counts.
         if matches!(order, Order::Fits(..)) { busy = When::now(); continue }
         let free = finger.at.is_none() && pair.is_none() && edge.is_none();
@@ -677,11 +689,11 @@ async fn patient<T>(mut open: impl AsyncFnMut() -> Result<T, IdeviceError>) -> R
 /// moves, and the last large or whole picture came at that `speed`, in kbit/s. When `another`
 /// takes its place, the sound may have gone with it. While the one on show stands `still`,
 /// nothing may touch what lies behind it; `stood` tells whether it did when it was last
-/// `watched`. In `doubt`, the iPhone is asked whether it is still locked. There is `typing`
+/// `watched`. Once there is `enough`, no more of the files is sent. In `doubt`, the iPhone is asked whether it is still locked. There is `typing`
 /// until all that was typed is `written`, and each `visit` leads what comes next elsewhere.
-struct Want { fits: AtomicBool, still: AtomicBool, stood: AtomicBool, typing: AtomicBool, visit: AtomicU32, written: Notify, silent: AtomicBool, small: AtomicBool, calm: AtomicBool, speed: AtomicU32, lost: AtomicBool, watched: AtomicBool, whole: AtomicBool, moved: AtomicBool, taken: AtomicBool, used: AtomicBool, locked: AtomicBool, list: AtomicBool, leaving: AtomicBool, lies: AtomicU8, weighs: Mutex<Weights>, call: Mutex<Call>, heard: Mutex<(u32, u32, u16)>, stirred: Notify, first: Notify, slow: Notify, another: Notify, doubt: Notify, slider: Mutex<When>, tapped: Mutex<Option<When>> }
+struct Want { tells: std::sync::OnceLock<UnboundedSender<News>>, enough: AtomicBool, fits: AtomicBool, still: AtomicBool, stood: AtomicBool, typing: AtomicBool, visit: AtomicU32, written: Notify, silent: AtomicBool, small: AtomicBool, calm: AtomicBool, speed: AtomicU32, lost: AtomicBool, watched: AtomicBool, whole: AtomicBool, moved: AtomicBool, taken: AtomicBool, used: AtomicBool, locked: AtomicBool, list: AtomicBool, leaving: AtomicBool, lies: AtomicU8, weighs: Mutex<Weights>, call: Mutex<Call>, heard: Mutex<(u32, u32, u16)>, stirred: Notify, first: Notify, slow: Notify, another: Notify, doubt: Notify, slider: Mutex<When>, tapped: Mutex<Option<When>> }
 impl Want {
-    fn new() -> Self { Want { fits: false.into(), still: false.into(), stood: false.into(), typing: false.into(), visit: 0.into(), written: Notify::new(), silent: false.into(), small: false.into(), calm: false.into(), speed: 0.into(), lost: false.into(), watched: true.into(), whole: false.into(), moved: false.into(), taken: false.into(), used: false.into(), locked: false.into(), list: false.into(), leaving: false.into(), lies: 0.into(), weighs: Default::default(), call: Mutex::new(Call::None), heard: Mutex::new((0, 0, 0)), stirred: Notify::new(), first: Notify::new(), slow: Notify::new(), another: Notify::new(), doubt: Notify::new(), slider: When::now().into(), tapped: None.into() } }
+    fn new() -> Self { Want { tells: Default::default(), enough: false.into(), fits: false.into(), still: false.into(), stood: false.into(), typing: false.into(), visit: 0.into(), written: Notify::new(), silent: false.into(), small: false.into(), calm: false.into(), speed: 0.into(), lost: false.into(), watched: true.into(), whole: false.into(), moved: false.into(), taken: false.into(), used: false.into(), locked: false.into(), list: false.into(), leaving: false.into(), lies: 0.into(), weighs: Default::default(), call: Mutex::new(Call::None), heard: Mutex::new((0, 0, 0)), stirred: Notify::new(), first: Notify::new(), slow: Notify::new(), another: Notify::new(), doubt: Notify::new(), slider: When::now().into(), tapped: None.into() } }
     fn call(&self) -> Call { *self.call.lock().unwrap() }
     /// It waits for its passcode, and nobody is on the phone nor closes the mirror.
     fn waits(&self) -> bool { self.locked.load(Relaxed) && !self.leaving.load(Relaxed) && self.call() == Call::None }
@@ -702,7 +714,9 @@ impl Want {
     fn calls(&self, c: Call) { *self.call.lock().unwrap() = c }
     fn slider(&self) -> When { *self.slider.lock().unwrap() }
     /// So many steps of the light begin.
-    fn lights(&self, steps: u64) { *self.slider.lock().unwrap() = When::now() + Duration::from_millis(24 * steps) + SLIDER }
+    fn lights(&self, steps: u64) { let until = When::now() + Duration::from_millis(24 * steps) + SLIDER; *self.slider.lock().unwrap() = until; self.covers(until) }
+    /// The window keeps its slider out of sight until then.
+    fn covers(&self, until: When) { if let Some(t) = self.tells.get() { let _ = t.send(News::Top(until.into_std())); } }
     /// iOS lets nothing be pulled down from there before.
     async fn top_is_free(&self) { loop { let until = self.slider(); if until <= When::now() { return } sleep_until(until).await } }
 }
@@ -1275,6 +1289,23 @@ async fn opens(want: &Want, mut types: impl AsyncFnMut() -> Done, mut clears: im
     Ok(!want.waits())
 }
 
+/// Where files go.
+struct Shelf { way: Way, calls: UnboundedSender<Deed>, want: Arc<Want>, folder: files::Folder }
+impl files::There for Shelf {
+    async fn folder(&mut self) -> Res<Option<(idevice::afc::AfcClient, String)>> { self.folder.open(&mut self.way).await }
+    /// They lead to another app: what was typed before gets where it was meant for first.
+    async fn photos(&mut self, photos: Vec<photo::Photo>) -> Sent {
+        for _ in 0..50 { if !self.want.typing.load(Relaxed) { break } sleep(Duration::from_millis(100)).await }
+        self.want.visit.fetch_add(1, Relaxed);
+        *self.want.tapped.lock().unwrap() = Some(When::now());
+        let (to, said) = oneshot::channel();
+        let _ = self.calls.send(Deed::Do(Order::Photos(photos, to)));
+        said.await.unwrap_or(Sent::Lost)
+    }
+    fn locked(&self) -> bool { self.want.locked.load(Relaxed) }
+    fn enough(&self) -> bool { self.want.enough.load(Relaxed) }
+}
+
 /// The iPhone, for what is typed.
 struct Desk { hands: Hands, line: Line, want: Arc<Want> }
 impl typist::Iphone for Desk {
@@ -1406,7 +1437,7 @@ async fn act(mut deeds: UnboundedReceiver<Deed>, mut way: Way, hands: Hands, wan
         let sent = match d {
             Deed::Do(Order::Open(_) | Order::Turn(_) | Order::Wake) if want.leaving.load(Relaxed) => Ok(()),
             Deed::Do(Order::Press(b)) => hands.press(match b { Button::Home => 0x40, Button::Lock => 0x30, Button::VolumeUp => 0xE9, Button::VolumeDown => 0xEA }).await,
-            Deed::Look => { if level.is_some() { looks = [500u64, 1500, 4000].map(|m| tokio::time::Instant::now() + Duration::from_millis(m)).into() } Ok(()) }
+            Deed::Look => { if level.is_some() { looks = [100u64, 500, 1500, 4000].map(|m| tokio::time::Instant::now() + Duration::from_millis(m)).into() } Ok(()) }
             Deed::Do(Order::Wake) => { let r = hands.wake(&want, || {}).await; if level.is_some() { looks = look_again() } let _ = news.send(News::Awake); r }
             // The iPhone can't mirror with its screen off, but it can at its
             // lowest light. From 0 to 16.
@@ -1448,6 +1479,15 @@ async fn act(mut deeds: UnboundedReceiver<Deed>, mut way: Way, hands: Hands, wan
                 want.taken.store(false, Relaxed);
                 if !matches!(shown, Ok(true)) { let _ = news.send(News::Say(T("Hold Focus to choose a mode."))); }
                 Ok(())
+            }
+            Deed::Do(Order::Open(what)) if what == focus::APPS || what == focus::CONTROL => {
+                let down = what == focus::CONTROL;
+                if down { want.top_is_free().await }
+                want.taken.store(true, Relaxed);
+                let turn = want.lies.load(Relaxed);
+                let done = if down { focus::control(&hands, turn).await } else { focus::apps(&hands, turn).await };
+                want.taken.store(false, Relaxed);
+                done
             }
             // Already there, it leaves.
             Deed::Do(Order::Open(what)) if what == focus::LIST && want.list.load(Relaxed) => hands.press(0x40).await,

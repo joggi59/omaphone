@@ -7,7 +7,7 @@ raw HEVC, 60 pictures a second as the iPhone sends them, nine times over;
 FAKE_ROUGH is how unevenly they come, in ms),
 "sound 9" (the packets of FAKE_SOUND, nine times over, as unevenly as a network
 does: FAKE_LATE is how long everything is held once a second, in ms),
-"copied …" (a text copied on the iPhone), "pause 1.5" or "exit".
+"copied …" (a text copied on the iPhone), "pause 1.5", "cue" (until the test says so) or "exit".
 FAKE_ORDERS is the file the orders are written to. After "unlocks" the passcode
 unlocks the iPhone, after "locks" its button locks it, as with the real one, and
 after "wakes 0.6" it takes that long to wake up. After "deaf 2" it doesn't hear
@@ -62,6 +62,35 @@ if sys.argv[1:2] == ["photos"]:
         print(words[min(f.tell(), len(words)) - 1])
     sys.exit()
 
+def folder(place, how):
+    """Speaks AFC for a folder, as the iPhone does for the one of an app. What goes wrong: "cut 2" hangs up
+    at the second bit, "short" keeps half of it, "refuses" writes nothing, "full" has no room, "slow 0.1"."""
+    first, _, n = how.partition(" "); bits = 0; files = {}
+    def at(path): return os.path.join(place, path.decode().removeprefix("/Documents").lstrip("/"))
+    def text(d): return b"\0".join(x.encode() for kv in d.items() for x in kv) + b"\0"
+    while head := sys.stdin.buffer.read(40):
+        magic, whole, there, number, what = struct.unpack("<8s4Q", head); assert magic == b"CFA6LPAA"
+        args, data = sys.stdin.buffer.read(there - 40), sys.stdin.buffer.read(whole - there)
+        kind, more, body = 1, struct.pack("<Q", 0), b""
+        try:
+            if what == 3: kind, more, body = 2, b"", b"".join(x.encode() + b"\0" for x in [".", "..", *os.listdir(at(args.split(b"\0")[0]))])
+            elif what == 8: os.remove(at(args.split(b"\0")[0]))
+            elif what == 10: s = os.stat(at(args.split(b"\0")[0])); kind, more, body = 2, b"", text({"st_size": str(s.st_size), "st_blocks": "1", "st_nlink": "1", "st_ifmt": "S_IFREG", "st_mtime": "0", "st_birthtime": "0"})
+            elif what == 11: kind, more, body = 2, b"", text({"Model": "fake", "FSTotalBytes": str(1 << 40), "FSFreeBytes": str(1 << 20 if first == "full" else 1 << 38), "FSBlockSize": "4096"})
+            elif what == 13: files[len(files) + 1] = open(at(args[8:].split(b"\0")[0]), "wb"); kind, more = 14, struct.pack("<Q", len(files))
+            elif what == 16:
+                bits += 1
+                if first == "cut" and bits == int(n): os._exit(0)
+                if first == "slow": time.sleep(float(n))
+                if first == "refuses": more = struct.pack("<Q", 10)
+                else: files[struct.unpack("<Q", args[:8])[0]].write(data[:len(data) // 2] if first == "short" else data)
+            elif what == 20: files[struct.unpack("<Q", args[:8])[0]].close()
+            elif what == 24: a, b = args.split(b"\0")[:2]; assert not os.path.exists(at(b)); os.rename(at(a), at(b))
+            else: more = struct.pack("<Q", 1)
+        except FileNotFoundError: kind, more, body = 1, struct.pack("<Q", 8), b""
+        sys.stdout.buffer.write(struct.pack("<8s4Q", b"CFA6LPAA", 40 + len(more) + len(body), 40 + len(more), number, kind) + more + body); sys.stdout.buffer.flush()
+if sys.argv[1:2] == ["files"]: folder(sys.argv[2], sys.argv[3]); sys.exit()
+
 # Scenes separated by "|" are played one per start, the last one again and again.
 scenes = os.environ.get("FAKE_SCENE", "state searching").split("|")
 if len(scenes) > 1:
@@ -69,12 +98,17 @@ if len(scenes) > 1:
         f.write("x")
         scenes = scenes[min(f.tell(), len(scenes)) - 1:]
 
-unlocks = locks = False; wakes = deaf = 0
+unlocks = locks = False; wakes = deaf = cues = 0; whose = os.getppid()
 for step in scenes[0].split(","):
     if step == "exit":
         sys.exit(1)
     elif step.startswith("pause "):
         time.sleep(float(step[6:]))
+    elif step == "cue":  # for the test, which writes a letter to FAKE_ORDERS.cue for each
+        cues += 1
+        while not os.path.exists(os.environ["FAKE_ORDERS"] + ".cue") or os.path.getsize(os.environ["FAKE_ORDERS"] + ".cue") < cues:
+            if os.getppid() != whose: sys.exit()  # a test that failed never says so
+            time.sleep(.002)
     elif step == "wait":  # for the passcode
         line = sys.stdin.readline()
         while line and not line.startswith("p "):

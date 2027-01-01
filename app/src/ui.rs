@@ -4,14 +4,14 @@ use std::time::Instant;
 
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
-use crate::{draw::*, phone::{Cards, Passcode, Secret, Status, Why}, theme::{FRAMES, SPEEDS, Settings, Theme, Words}};
+use crate::{draw::*, files, phone::{Cards, Passcode, Secret, Status, Why}, theme::{FRAMES, SPEEDS, Settings, Theme, Words}};
 
 /// Marks a text for the translators.
 #[allow(non_snake_case)]
 pub const fn T(english: &'static str) -> &'static str { english }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Action { Close, Lock, Home, Turn, Bell, Center, Mute, Settings, Smaller, Larger, VolumeUp, VolumeDown, Camera }
+pub enum Action { Close, Lock, Home, Apps, Turn, Bell, Center, Mute, Settings, Smaller, Larger, VolumeUp, VolumeDown, Camera }
 
 /// What the controls ask of the rest.
 #[derive(Debug)]
@@ -40,9 +40,9 @@ impl View<'_> {
 struct Knob { action: Action, glyph: &'static str, name: &'static str, right: bool, rank: f32 }
 const fn knob(action: Action, glyph: &'static str, name: &'static str, right: bool, rank: f32) -> Knob { Knob { action, glyph, name, right, rank } }
 /// From each end inwards.
-const KNOBS: [Knob; 8] = [
+const KNOBS: [Knob; 9] = [
     knob(Action::Close, "󰅖", T("Close"), false, 0.0), knob(Action::Lock, "󰌾", T("Lock"), false, 1.0),
-    knob(Action::Home, "󰋜", T("Home"), false, 2.0), knob(Action::Turn, "\u{F0885}", T("Turn the iPhone"), false, 3.0),
+    knob(Action::Home, "󰋜", T("Home"), false, 2.0), knob(Action::Apps, "\u{F056C}", T("Open apps"), false, 3.0), knob(Action::Turn, "\u{F0885}", T("Turn the iPhone"), false, 4.0),
     knob(Action::Bell, "󰂚", T("The iPhone's notifications"), true, 3.0), knob(Action::Center, "\u{F11D8}", T("Notification Center"), true, 2.0),
     knob(Action::Mute, SPEAKER.0, T("Turn the sound off"), true, 1.0), knob(Action::Settings, "󰒓", T("Settings"), true, 0.0),
 ];
@@ -67,7 +67,7 @@ pub struct Island {
     called: Option<f32>,
     out: Ease,
     enter: Alarm, leave: Alarm, wanted: bool, pinned: bool,
-    hot: Option<usize>, down: Option<usize>, lit: [Ease; 8],
+    hot: Option<usize>, down: Option<usize>, lit: [Ease; KNOBS.len()],
     /// What the button under the pointer does, once it stays on it, or a few
     /// words for a moment.
     rest: Alarm, rested: bool, words: Option<&'static str>, hush: Alarm, tip: Ease, last: &'static str,
@@ -75,18 +75,22 @@ pub struct Island {
     told: Rect,
 }
 
-impl Default for Island { fn default() -> Self { Self { open: false, called: None, out: Ease::new(0.0), enter: Alarm::default(), leave: Alarm::default(), wanted: false, pinned: false, hot: None, down: None, lit: [Ease::new(0.0); 8], rest: Alarm::default(), rested: false, words: None, hush: Alarm::default(), tip: Ease::new(0.0), last: "", told: Rect::default() } } }
+impl Default for Island { fn default() -> Self { Self { open: false, called: None, out: Ease::new(0.0), enter: Alarm::default(), leave: Alarm::default(), wanted: false, pinned: false, hot: None, down: None, lit: [Ease::new(0.0); KNOBS.len()], rest: Alarm::default(), rested: false, words: None, hush: Alarm::default(), tip: Ease::new(0.0), last: "", told: Rect::default() } } }
 
 impl Island {
     fn place(&self, v: &View) -> Rect {
         let (u, p) = (v.unit, v.phone);
-        let (w, h) = ((p.w - 20.0 * u).min(404.0 * u), 50.0 * u);
+        let (w, h) = ((p.w - 12.0 * u).min(428.0 * u), 50.0 * u);
         let y = self.called.map_or((v.above - h) / 2.0, |y| p.y + (y - h / 2.0).min(p.h - h - 30.0 * u).max(8.0 * u));
         rect(p.x + (p.w - w) / 2.0, y, w, h)
     }
+    /// From one button to the next: closer together on a narrow iPhone, and never so wide that
+    /// nothing is left between them to hold the window by.
+    fn apart(r: Rect, u: f32) -> f32 { ((r.w - 46.0 * u) / KNOBS.len() as f32).min(44.0 * u) }
     fn knob(&self, v: &View, i: usize) -> Rect {
         let (r, u, k) = (self.place(v), v.unit, &KNOBS[i]);
-        let (size, side) = (42.0 * u, 5.0 * u + k.rank * 44.0 * u);
+        let step = Self::apart(r, u);
+        let (size, side) = (step - 2.0 * u, 5.0 * u + k.rank * step);
         rect(if k.right { r.right() - side - size } else { r.x + side }, r.y + (r.h - size) / 2.0, size, size)
     }
     #[cfg(test)]
@@ -117,7 +121,7 @@ impl Island {
             // immediate.
             if wanted { self.leave.stop(); if !self.open { self.enter.set(70) } } else { self.enter.stop(); if self.open { self.leave.set(if self.called.is_some() { 1100 } else { 650 }) } }
         }
-        let hot = at.filter(|_| self.open).and_then(|(x, y)| (0..8).find(|&i| self.knob(v, i).has(x, y)));
+        let hot = at.filter(|_| self.open).and_then(|(x, y)| (0..KNOBS.len()).find(|&i| self.knob(v, i).has(x, y)));
         if hot != self.hot { self.hot = hot; if hot.is_none() { self.rest.stop(); self.rested = false } else if !self.rested { self.rest.set(450) } }
     }
     pub fn covers(&self, x: f32, y: f32, v: &View) -> bool { self.open && self.place(v).has(x, y) }
@@ -132,7 +136,7 @@ impl Island {
         if self.leave.rings(now) && !self.wanted && !self.pinned { self.show(false, now) }
         if self.rest.rings(now) { self.rested = true }
         if self.hush.rings(now) { self.words = None }
-        for i in 0..8 {
+        for i in 0..KNOBS.len() {
             let (hot, down, close) = (self.hot == Some(i), self.down == Some(i), KNOBS[i].action == Action::Close);
             self.lit[i].go(if hot && down { if close { 1.0 } else { 0.34 } } else if hot { if close { 0.9 } else { 0.2 } } else { 0.0 }, 80, CUBIC, now);
         }
@@ -154,8 +158,8 @@ impl Island {
             // Seen on a dark picture too, and on a dark desktop.
             d.shape(rect(r.x + (r.w - w) / 2.0, r.y + (r.h - h) / 2.0, w, h), (BLACK, veil), h / 2.0, Some(([0.16; 3], veil, 1.0)));
             (d.stretch, d.around, d.veil) = (size, r.middle(), (out * 1.5 - 0.5).max(0.0));
-            // Where the window is held.
-            let (x, y) = r.middle();
+            // Where the window is held: there is one button more on the left.
+            let (x, y) = (r.middle().0 + Self::apart(r, u) / 2.0, r.middle().1);
             let dot = (3.0 * u).max(2.0);
             for i in -1..=1 { d.dot(x + i as f32 * (dot + 3.0 * u), y, dot / 2.0, (WHITE, 0.4), None) }
             let size = (20.0 * u).round().max(12.0);
@@ -686,13 +690,111 @@ impl Offer {
     }
 }
 
+/// What is dropped on the iPhone: that it can be let go there, how far it is, and what
+/// became of it. None of it takes the iPhone's screen from the hand but the cross that stops it.
+pub struct Parcel { pub over: bool, lit: Ease, now: Option<files::Parcel>, out: Ease, hush: Alarm, hot: bool, down: bool, cross: Rect }
+impl Default for Parcel { fn default() -> Self { Self { over: false, lit: Ease::new(0.0), now: None, out: Ease::new(0.0), hush: Alarm::default(), hot: false, down: false, cross: Rect::default() } } }
+impl Parcel {
+    pub fn say(&mut self, p: files::Parcel) {
+        use files::Parcel as P;
+        match &p { P::Goes(_) | P::Later | P::Waits => self.hush.stop(), P::There { .. } => self.hush.set(3600), P::Not(words) => self.hush.set((words.len() as u64 * 85).max(4500)) }
+        self.now = Some(p);
+    }
+    /// It is still on its way.
+    pub fn goes(&self) -> bool { matches!(self.now, Some(files::Parcel::Goes(_) | files::Parcel::Later | files::Parcel::Waits)) }
+    #[cfg(test)]
+    pub fn said(&self) -> Option<&files::Parcel> { self.now.as_ref() }
+    #[cfg(test)]
+    pub fn cross(&self) -> Rect { self.cross }
+    pub fn covers(&self, x: f32, y: f32) -> bool { self.cross.has(x, y) }
+    pub fn over(&mut self, at: Option<(f32, f32)>) -> bool { let was = self.hot; self.hot = at.is_some_and(|(x, y)| self.covers(x, y)); self.hot != was }
+    pub fn press(&mut self) { self.down = self.hot }
+    pub fn release(&mut self) -> bool { std::mem::take(&mut self.down) && self.hot }
+    pub fn next(&self) -> Option<Instant> { self.hush.0 }
+    /// How dark the iPhone gets below.
+    pub fn dark(&self, now: Instant) -> f32 { self.lit.at(now) }
+    pub fn moving(&self, now: Instant) -> bool { self.lit.moving(now) || self.out.moving(now) }
+    pub fn tick(&mut self, now: Instant) {
+        self.lit.go(self.over as u8 as f32, if self.over { 160 } else { 120 }, CUBIC, now);
+        self.hush.rings(now);
+        let shows = self.goes() || self.hush.on();
+        self.out.go(shows as u8 as f32, if shows { 200 } else { 160 }, CUBIC, now);
+        if !shows && !self.out.moving(now) { self.now = None }
+    }
+    pub fn draw(&mut self, d: &mut Draw, v: &View) {
+        use files::Parcel as P;
+        let (p, u, t) = (v.phone, v.unit, v.theme);
+        self.cross = Rect::default();
+        d.layer(None);
+        let out = self.out.at(v.now);
+        if let Some(now) = self.now.as_ref().filter(|_| out > 0.0) {
+            let words = match now {
+                P::Later => v.words.say(T("Waiting for your iPhone…")).to_owned(), P::Goes(_) => v.words.say(T("Sending to the iPhone…")).to_owned(),
+                P::Waits => v.words.say(T("Unlock the iPhone: the picture goes as soon as it is open.")).to_owned(), P::Not(why) => v.words.say(why).to_owned(),
+                P::There { files: 0, .. } => v.words.say(T("Sent to Photos.")).to_owned(),
+                P::There { photos, folder, .. } => v.words.say(if *photos == 0 { T("Sent to Files, in the folder “%1”.") } else { T("Sent to Photos, and to Files in the folder “%1”.") }).replacen("%1", folder, 1),
+            };
+            let (size, edge, cross) = ((13.5 * u).round().max(11.0), 14.0 * u, (26.0 * u).max(18.0));
+            let part = if let P::Goes(part) = now && *part > 0.0 { Some(*part) } else { None };
+            let goes = self.goes();
+            let aside = if goes { cross + 6.0 * u } else { 0.0 };
+            let most = (p.w - 40.0 * u).min(360.0 * u);
+            let l = d.label(&words, hand(size, t.front()).within(most - 2.0 * edge - aside));
+            let many = part.map(|a| d.label(&v.words.percent(a), hand(size, t.front())));
+            let bar = if part.is_some() { 12.0 * u } else { 0.0 };
+            // As wide as the longest percentage, or it would shake.
+            let w = if part.is_some() { most } else { (l.w + 2.0 * edge + aside).min(most) };
+            let h = (l.h + 20.0 * u).max(if goes { cross + 10.0 * u } else { 0.0 }) + bar;
+            let r = rect(p.x + (p.w - w) / 2.0, p.bottom() - h - 34.0 * u + 10.0 * u * (1.0 - out), w, h);
+            d.veil = out;
+            d.shape(r, (t.back(), 1.0), t.radius, Some((t.front(), 0.4, 1.0)));
+            let line = r.y + (h - bar - l.h) / 2.0;
+            d.text(&l, r.x + edge, line, 1.0);
+            if let Some(many) = many { d.text(&many, r.right() - edge - aside - many.w, line, 0.7) }
+            if goes {
+                self.cross = rect(r.right() - cross - 8.0 * u, r.y + (h - bar - cross) / 2.0, cross, cross);
+                if self.hot { let (x, y) = self.cross.middle(); d.dot(x, y, cross / 2.0, (t.front(), if self.down { 0.3 } else { 0.16 }), None) }
+                let sign = d.label("󰅖", hand((15.0 * u).round().max(11.0), t.front()));
+                d.sign(&sign, self.cross, 0.8);
+            }
+            if let Some(part) = part {
+                let (thick, round) = ((3.0 * u).max(2.0), if t.radius > 0.0 { 1.5 * u } else { 0.0 });
+                let all = rect(r.x + edge, r.bottom() - 9.0 * u - thick, w - 2.0 * edge, thick);
+                d.shape(all, (t.front(), 0.2), round, None);
+                d.shape(rect(all.x, all.y, (all.w * part).max(thick), thick), (t.accent(), 1.0), round, None);
+            }
+            d.veil = 1.0;
+        }
+        let lit = self.lit.at(v.now);
+        if lit > 0.0 {
+            let w = (p.w - 56.0 * u).min(320.0 * u);
+            let sign = d.label("󰕒", hand((38.0 * u).round(), t.accent()));
+            let what = d.label(v.words.say(T("Drop to send")), hand((18.0 * u).round().max(12.0), t.front()).bold().within(w - 32.0 * u).centred());
+            let to = d.label(v.words.say(T("Photos go to Photos, and the rest to Files.")), hand((13.0 * u).round().max(10.0), t.front()).within(w - 32.0 * u).centred());
+            let (tall, gap) = (44.0 * u, 12.0 * u);
+            let h = tall + what.h + to.h + 2.0 * gap + 44.0 * u;
+            let size = 0.96 + 0.04 * lit;
+            let r = rect(p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0, w, h);
+            (d.stretch, d.around, d.veil) = (size, r.middle(), lit);
+            d.shape(r, (t.back(), 1.0), t.radius, Some((t.accent(), 1.0, 2.0)));
+            let mut y = r.y + 22.0 * u;
+            d.sign(&sign, rect(r.x, y, w, tall), 1.0);
+            y += tall + gap;
+            d.text(&what, r.x + 16.0 * u, y, 1.0);
+            y += what.h + gap;
+            d.text(&to, r.x + 16.0 * u, y, 0.75);
+            (d.stretch, d.veil) = (1.0, 1.0);
+        }
+    }
+}
+
 impl Arrival {
     pub fn here(&self) -> bool { self.gone < 1.0 }
     pub fn calm(&self, now: Instant) -> f32 { self.calm.at(now) }
     pub fn tick(&mut self, v: &View, sheet: bool) {
         self.leaving = v.open;
         if !self.leaving && self.gone > 0.0 { self.gone = 0.0; self.last = None }
-        self.busy = !v.open && !matches!(v.status, Status::Failed(_) | Status::Asleep) && !matches!(v.status, Status::Pairing { step, .. } if step.waits()) && !v.resting && !sheet;
+        self.busy = !v.open && !matches!(v.status, Status::Failed(_) | Status::Asleep) && !matches!(v.status, Status::Pairing { step, .. } if step.waits()) && !Self::paused(v) && !sheet;
         self.calm.go(!self.busy as u8 as f32, 400, CUBIC, v.now);
         if !self.moving(v.now) { self.last = None }
     }
@@ -707,8 +809,10 @@ impl Arrival {
     }
     #[cfg(test)]
     pub fn button(&self) -> Rect { self.button }
-    /// What its button says, when it has one. They all start again with what there is.
-    fn way_on(v: &View) -> Option<&'static str> { match v.status { Status::Failed(_) => Some(T("Try again")), Status::Asleep => Some(T("Open")), Status::Pairing { step, another: true } if step.part().is_some() => Some(T("Cancel")), _ => None } }
+    /// The iPhone is there, and was locked or taken in hand: it waits to be wanted again.
+    pub fn paused(v: &View) -> bool { v.resting && matches!(v.status, Status::Waking | Status::Ready) }
+    /// What its button says, when it has one. The others start again with what there is.
+    fn way_on(v: &View) -> Option<&'static str> { match v.status { _ if Self::paused(v) => Some(T("Resume")), Status::Failed(_) => Some(T("Try again")), Status::Asleep => Some(T("Open")), Status::Pairing { step, another: true } if step.part().is_some() => Some(T("Cancel")), _ => None } }
     pub fn over(&mut self, at: Option<(f32, f32)>) { self.hot = at.is_some_and(|(x, y)| self.button.has(x, y)) }
     pub fn press(&mut self) -> bool { self.down = self.hot; self.down }
     pub fn release(&mut self) -> bool { std::mem::take(&mut self.down) && self.hot }
@@ -735,7 +839,7 @@ impl Arrival {
             Status::Preparing => T("Preparing the iPhone, after its restart…"),
             Status::Held => T("Unlock your iPhone and leave its screen on, so that it can finish…"),
             Status::Connecting => T("Connecting…"),
-            _ if v.resting => T("Locked. Click to open it."),
+            _ if Self::paused(v) => T("Paused: your iPhone is locked."),
             Status::Waking | Status::Ready => T("Opening your iPhone…"),
             _ => T("Looking for your iPhone…"),
         }

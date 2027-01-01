@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 if [[ -z ${WHOLE:-} ]]; then
   WHOLE=$(nice cargo test --profile quick --no-run -p omaphone --test whole 2>&1 | sed -n 's/.*Executable.*(\(.*\))/\1/p'); export WHOLE=$(realpath "$WHOLE"); [[ -x $WHOLE ]] || { echo "the test doesn't build"; exit 1; }
-  (( $# )) || set -- the_whole_program a_message_is_answered closed_and_opened_at_once sliders_by_hand held_by_what_is_above with_its_service copied_as_on_a_mac pictures_for_its_photos
+  (( $# )) || set -- the_whole_program a_message_is_answered closed_and_opened_at_once sliders_by_hand held_by_what_is_above with_its_service copied_as_on_a_mac pictures_for_its_photos dropped_from_elsewhere
   for t; do "$0" "$t" & P+=($!); done; bad=0; for p in "${P[@]}"; do wait "$p" || bad=1; done; exit $bad
 fi
 . app/tests/desktop.sh; trap desktop_ends EXIT; desktop; export FAKE_STREAM=$D/film.h265; film "$FAKE_STREAM"
